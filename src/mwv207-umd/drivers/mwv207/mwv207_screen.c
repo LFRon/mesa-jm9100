@@ -38,6 +38,62 @@
 #include "mwv207_drm_public.h"
 #include "mwv207_common.h"
 
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <libdrm/drm.h>
+#include <sys/ioctl.h>
+#include "mwv207_drm.h"
+
+/* FIX(jm9100-oss): 取真实显存大小(MB)。
+ * 1) DRM_IOCTL_MWV207_INFO op=1 key=DRM_MWV207_VRAM_SIZE_MB —— KMD 在 probe
+ *    时把 mwv207_vram_size() 从寄存器 0x9b0190 解出的值写入 info db;
+ * 2) 老 KMD 没有该 key: 读 sysfs mem_info_vram_total (同一寄存器值);
+ * 3) 都拿不到才用 2048 (JM9100 常见配置)。 */
+static uint32_t
+mwv207_query_vram_mb(struct mwv207_winsys *ws)
+{
+   struct drm_mwv207_info info;
+
+   memset(&info, 0, sizeof(info));
+   info.op = MWV207_INFO_OP_QUERY_REC;
+   info.nr_recs = DRM_MWV207_VRAM_SIZE_MB;
+   if (ioctl(ws->fd, DRM_IOCTL_MWV207_INFO, &info) == 0 &&
+       info.recs > 0)
+      return (uint32_t)info.recs;
+
+   {
+      char link[64], node[64], path[128], buf[32];
+      const char *base;
+      ssize_t n;
+      int fd;
+
+      snprintf(link, sizeof(link), "/proc/self/fd/%d", ws->fd);
+      n = readlink(link, node, sizeof(node) - 1);
+      if (n > 0) {
+         node[n] = 0;
+         base = strrchr(node, '/');
+         base = base ? base + 1 : node;
+         snprintf(path, sizeof(path), "/sys/class/drm/%s/device/mem_info_vram_total", base);
+         fd = open(path, O_RDONLY);
+         if (fd >= 0) {
+            n = read(fd, buf, sizeof(buf) - 1);
+            close(fd);
+            if (n > 0) {
+               unsigned long long bytes;
+               buf[n] = 0;
+               bytes = strtoull(buf, NULL, 10);
+               if (bytes >= (1ULL << 20))
+                  return (uint32_t)(bytes >> 20);
+            }
+         }
+      }
+   }
+
+   return 2048;
+}
+
 static const char *
 mwv207_get_vendor(struct pipe_screen *pscreen)
 {
@@ -194,7 +250,7 @@ mwv207_get_param(struct pipe_screen *pscreen, enum pipe_cap param)
        * drm_mwv207_info_key 只暴露 ACTIVE_*_NR 五个键, 故此处按实测上报。
        * 需要改时报可通过 driconf 的 override_vram_size 覆盖
        * (Mesa 在 dri_query_renderer.c 里会取 MIN2(override, 本值))。 */
-      return 2048;
+      return (int)mwv207_screen(pscreen)->vram_mb;
    case PIPE_CAP_UMA:
       return 1;
    case PIPE_CAP_MAX_VERTEX_ATTRIB_STRIDE:
@@ -699,6 +755,7 @@ mwv207_create_screen(struct mwv207_winsys *winsys)
       return NULL;
 
    screen->ws = winsys;
+   screen->vram_mb = mwv207_query_vram_mb(winsys);
 
    screen->base.get_name             = mwv207_get_name;
    screen->base.get_vendor           = mwv207_get_vendor;

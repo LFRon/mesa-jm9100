@@ -179,6 +179,9 @@ enum drm_mwv207_info_key {
 	DRM_MWV207_ACTIVE_ENC_NR,
 	DRM_MWV207_ACTIVE_2D_NR,
 	DRM_MWV207_ACTIVE_DMA_NR,
+	/* FIX(jm9100-oss): 由寄存器 0x9b0190 解出的显存总量, 单位 MB。
+	 * 供 UMD 的 PIPE_CAP_VIDEO_MEMORY 上报, 取代 UMD 侧写死的 2048。 */
+	DRM_MWV207_VRAM_SIZE_MB,
 };
 
 struct drm_mwv207_info_rec {

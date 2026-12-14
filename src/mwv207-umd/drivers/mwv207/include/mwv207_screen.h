@@ -41,6 +41,9 @@ struct mwv207_screen {
 
    struct mwv207_winsys *ws;
 
+   /* FIX(jm9100-oss): KMD 上报的真实显存大小 (MB)。 */
+   uint32_t vram_mb;
+
    struct slab_parent_pool transfer_pool;
 };
 

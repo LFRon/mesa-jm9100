@@ -444,6 +444,8 @@ static int mwv207_pci_probe(struct pci_dev *pdev,
 	jdev->visible_vram_size = pci_resource_len(pdev, 2) - WIN_SIZE;
 	jdev->vram_size         = mwv207_vram_size(jdev);
 	jdev->vram_bar_base     = pci_resource_start(pdev, 2);
+	/* FIX(jm9100-oss): 把硬件解出的显存大小交给 UMD (op=1/key=5 查询)。 */
+	mwv207_db_add(jdev, DRM_MWV207_VRAM_SIZE_MB, (u32)(jdev->vram_size >> 20));
 
 	ret = mwv207_ttm_init(jdev);
 	if (ret)
