@@ -125,7 +125,7 @@ mwv207_get_param(struct pipe_screen *pscreen, enum pipe_cap param)
    case PIPE_CAP_NPOT_TEXTURES:
       return 1;
    case PIPE_CAP_MAX_RENDER_TARGETS:
-      return 4;
+      return 8;
    case PIPE_CAP_OCCLUSION_QUERY:
       return 1;
    case PIPE_CAP_QUERY_TIME_ELAPSED:
