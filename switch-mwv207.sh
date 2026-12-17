@@ -37,7 +37,8 @@
 #   sudo ./switch-mwv207.sh kmd check             # 预检 (不需 root)
 #   ./switch-mwv207.sh kmd build                  # 构建 src/kernel-6.6 (不需 root)
 #   sudo ./switch-mwv207.sh kmd status            # 内建/自建/实际加载 三方对照
-#   sudo ./switch-mwv207.sh kmd install           # 装自建模块并热切换 (会停 lightdm)
+#   sudo ./switch-mwv207.sh kmd install           # 装自建模块并热切换 (会停 lightdm;
+#                                                  # 自动停掉占用 /dev/dri 的桌面应用单元)
 #   sudo ./switch-mwv207.sh kmd stage             # 只暂存, 重启后自动生效 (现场零风险)
 #   sudo ./switch-mwv207.sh kmd install --force-unload   # 强制终止仍占 /dev/dri 的进程
 #   sudo ./switch-mwv207.sh kmd rollback
@@ -83,7 +84,7 @@
 #      /updates 优先于 /kernel, 所以 depmod -a 之后 modprobe 会挑到它。
 #   3. 换模块必须先 modprobe -r, 而 Xorg 持有 /dev/dri (refcnt 常是几十),
 #      所以顺序固定为: 停显示管理器 → rmmod → depmod → modprobe → 校验 →
-#      起显示管理器 → 再校验。任一步失败自动回滚。
+#      起显示管理器 → 再校验。中途失败则保留已放置模块，重启后生效。
 #   4. 回滚不是"删掉了事": 内建 .ko 一直都在, 回滚 = 删掉 updates 里的副本
 #      + depmod -a + 重新 modprobe。install 前先备份并记 md5, rollback 后
 #      要求它逐字节不变。
@@ -1472,6 +1473,85 @@ drm_fd_pids() {
     done | sort -u
 }
 
+# 所有持有 DRM/FB 设备的进程（fuser 与 /proc fd 扫描的并集）。
+dri_holder_pids() {
+    { fuser /dev/dri/card0 /dev/dri/renderD128 /dev/fb0 2>/dev/null \
+          | tr -s ' \t' '\n' | grep -E '^[0-9]+$'
+      drm_fd_pids; } | sort -u
+}
+
+# 占用者所属的 systemd 单元（从 /proc/<pid>/cgroup 末段解析，root 可读，不依赖 dbus）。
+dri_holder_units() {
+    local p cg u
+    for p in $(dri_holder_pids); do
+        cg=$(cat "/proc/$p/cgroup" 2>/dev/null | tail -1) || continue
+        u=${cg##*/}
+        case "$u" in *.service) printf '%s\n' "$u";; esac
+    done | sort -u
+}
+
+# 停掉占用 GPU 的桌面应用单元。
+# 停 lightdm 只带走 Xorg；DDE 应用跑在 user@<uid>.service 的 app.slice 下，
+# 既不随图形会话结束退出，默认 KillUserProcesses=no 也不会杀，于是 /dev/dri
+# 一直被持有、模块引用降不到 0。这里显式停单元。
+# 只停 app-*.service：session.slice 里的（如 dbus.service 承载的常驻进程）绝不能停，
+# 停掉会话总线会拆掉整个桌面，那种只按 pid 结束。
+DRI_STOPPED_UNITS=""
+stop_dri_app_units() {
+    local uid user u
+    uid=$(id -u "${SUDO_USER:-admin}" 2>/dev/null || echo 1000)
+    user=$(id -un "$uid" 2>/dev/null) || return 0
+    [ -d "/run/user/$uid" ] || return 0
+    for u in $(dri_holder_units); do
+        case "$u" in
+            app-*.service) ;;
+            *) continue;;
+        esac
+        if run runuser -u "$user" -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
+             systemctl --user stop "$u" >/dev/null 2>&1; then
+            log "  已停应用单元: $u"
+            DRI_STOPPED_UNITS="$DRI_STOPPED_UNITS $u"
+        fi
+    done
+    return 0
+}
+
+# 换模块失败时，把先前停掉的应用单元尽量拉回来（尽力而为，失败不报错）。
+restore_dri_app_units() {
+    local uid user u
+    [ -n "$DRI_STOPPED_UNITS" ] || return 0
+    uid=$(id -u "${SUDO_USER:-admin}" 2>/dev/null || echo 1000)
+    user=$(id -un "$uid" 2>/dev/null) || return 0
+    for u in $DRI_STOPPED_UNITS; do
+        run runuser -u "$user" -- env "XDG_RUNTIME_DIR=/run/user/$uid" \
+            systemctl --user start "$u" >/dev/null 2>&1 || true
+    done
+    return 0
+}
+
+# 释放 /dev/dri：先停应用单元，再对残留 pid 先 TERM 后 KILL。$1=最长等待秒数。
+release_dri_holders() {
+    local max="${1:-25}" waited=0 p
+    if [ "$DRY_RUN" = 1 ]; then
+        log "[dry-run] 将停掉占用 /dev/dri 的桌面应用单元并结束残留进程"
+        return 0
+    fi
+    stop_dri_app_units
+    while [ "$waited" -lt "$max" ]; do
+        dri_holder_pids | grep -q . || return 0
+        if [ "$waited" -ge $((max - 6)) ]; then
+            for p in $(dri_holder_pids); do kill -KILL "$p" 2>/dev/null || true; done
+        else
+            for p in $(dri_holder_pids); do
+                kill -TERM "$p" 2>/dev/null || true
+                log "  释放设备: pid=$p $(ps -o args= -p "$p" 2>/dev/null | cut -c1-50)"
+            done
+        fi
+        sleep 2; waited=$((waited + 2))
+    done
+    ! dri_holder_pids | grep -q .
+}
+
 # 强制把 mwv207/jmgpu 的引用降到 0：停完 lightdm 仍被桌面应用/残留 X 持有时使用。
 # $1=模块名 $2=最长等待秒数
 force_release_drm() {
@@ -1495,25 +1575,32 @@ force_release_drm() {
 # 拆出来的原因：全栈切换要"停一次 lightdm、中间换模块、再由 umd 统一拉起"，
 # 若用 kmd_swap_module 则会多一轮 start_display。
 kmd_reload_module() {
-    local dk="$(ko_dkms)"
+    local dk="$(ko_dkms)" p
     local installed="${KMD_EXPECT_SRCVER:-${KMD_PLACED_SRCVER:-$(ko_srcver "$dk")}}"
 
     # 先等 X 侧释放；再不行就把占用者点出来，而不是丢一句 modprobe 的报错。
-    if ! wait_for_dri_free 20; then
+    # 先等 X 侧释放。停 lightdm 只带走 Xorg；DDE 应用单元仍持有 /dev/dri，
+    # 必须显式停掉，否则模块引用永远降不到 0（这就是“只能重启”的原因）。
+    if ! wait_for_dri_free 8; then
         warn "  /dev/dri 仍被以下进程占用（rmmod 必然失败）："
         dri_holders
-        if [ "${FORCE_UNLOAD:-0}" = 1 ]; then
-            warn "  --force-unload：终止这些进程（相关桌面应用会被关闭）"
-            fuser -k /dev/dri/card0 /dev/dri/renderD128 >/dev/null 2>&1 || true
-            sleep 3
-            wait_for_dri_free 10 || { warn "  仍有占用，放弃"; return 1; }
+        log "  停掉这些进程所属的桌面应用单元，再结束残留进程…"
+        if release_dri_holders 25; then
+            log "  /dev/dri 已释放"
         else
-            warn "  原因：这些应用由 systemd --user 单元托管，停 lightdm 不会带走它们，"
-            warn "        且默认 KillUserProcesses=no 也不会随会话结束被杀（有的还会自动重启）。"
-            warn "  可选：① 手动退出这些应用后重试"
-            warn "        ② kmd install --force-unload 强制终止（会关闭上述应用）"
-            warn "        ③ kmd stage —— 只暂存模块，重启后由 depmod 优先级自动加载（现场零风险）"
-            return 1
+            warn "  /dev/dri 仍被占用："
+            dri_holders
+            if [ "${FORCE_UNLOAD:-0}" = 1 ]; then
+                warn "  --force-unload：SIGKILL 残留占用"
+                for p in $(dri_holder_pids); do kill -KILL "$p" 2>/dev/null || true; done
+                sleep 2
+            fi
+            if dri_holder_pids | grep -q .; then
+                warn "  无法释放：这些应用由 systemd --user 托管，可能自愈重启"
+                warn "  可选：① 手动退出上述应用后重试"
+                warn "        ② 已放置的模块下次重启自动生效（等价于 kmd stage）"
+                return 1
+            fi
         fi
     fi
 
@@ -1559,8 +1646,14 @@ kmd_reload_module() {
 kmd_swap_module() {
     stop_display
     if ! kmd_reload_module; then
-        kmd_do_rollback
-        die "模块切换失败，已回滚"
+        start_display
+        restore_dri_app_units
+        warn "  热切换未完成（旧模块仍在内存中），模块文件已放置，重启后自动生效"
+        warn "  需要立刻生效时可手动退出占用 /dev/dri 的应用后重试: sudo $0 kmd install"
+        return 1
+    fi
+    if [ -n "$DRI_STOPPED_UNITS" ]; then
+        log "  已停应用单元:$DRI_STOPPED_UNITS（重新登录后由桌面会话按需拉起）"
     fi
 
     start_display
@@ -1754,7 +1847,7 @@ kmd_dryrun() {
     printf '  自建模块      %s  srcversion=%s\n' "$src" "$(ko_srcver "$src")"
     printf '  已加载        srcversion=%s  refcnt=%s\n' "$(loaded_srcver)" "$(loaded_refcnt)"
     printf '  下次 modprobe %s\n' "$(next_module_path)"
-    log "计划步骤（共 9 步，任一步失败自动回滚）"
+    log "计划步骤（共 9 步；中途失败则保留已放置模块，重启后生效）"
     cat <<EOF
   1) 备份内建模块     cp -a $it $(ko_state)/mwv207.ko.in-tree
   2) 放置自建模块     install -D -m 0644 $src $dk
