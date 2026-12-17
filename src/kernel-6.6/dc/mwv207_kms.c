@@ -23,6 +23,8 @@
 #include <drm/drm_crtc_helper.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_probe_helper.h>
+#include <drm/drm_modeset_lock.h>
+#include <drm/drm_drv.h>
 #include "mwv207_gem.h"
 #include "mwv207_kms.h"
 #include "mwv207_va.h"
@@ -233,4 +235,58 @@ void mwv207_kms_fini(struct mwv207_device *jdev)
 	drm_atomic_helper_shutdown(&jdev->base);
 	free_irq(jdev->va_irq, jdev);
 	drm_mode_config_cleanup(&jdev->base);
+}
+
+
+/**
+ * mwv207_display_recover - 管线超时复位后强制刷新显示侧
+ *
+ * 3D/2D 管线 hang 期间，用户态（Xorg/合成器）可能已经提交了一次 flip 却
+ * 永远等不到 flip_done 事件，其 present 队列就此永久卡住：进程状态正常、
+ * 画面却一直停在旧帧。这里把每个 CRTC 上挂起的 flip 事件就地完成，并
+ * 触发一次 hotplug，让用户态重新执行 modeset，从而恢复送显。
+ */
+void mwv207_display_recover(struct mwv207_device *jdev)
+{
+	struct drm_device *dev = &jdev->base;
+	struct drm_crtc *crtc;
+	struct drm_pending_vblank_event *e;
+	unsigned long flags;
+	int idx, done = 0;
+
+	if (!drm_dev_enter(dev, &idx))
+		return;
+
+	drm_modeset_lock_all(dev);
+	drm_for_each_crtc(crtc, dev) {
+		if (!crtc->state)
+			continue;
+
+		/*
+		 * 契约：drm_crtc_send_vblank_event() 必须由调用者持有
+		 * dev->event_lock（drivers/gpu/drm/drm_vblank.c 注释
+		 * "Caller must hold event lock"）。它自身不再拿锁，内部
+		 * send_vblank_event() -> drm_send_event_helper() 会执行
+		 * assert_spin_locked(&dev->event_lock)；本内核该断言是生效的
+		 * （不持锁调用即 kernel BUG at drm_file.c:811）。
+		 * 标准路径 drm_crtc_handle_vblank() 也是持 event_lock 调
+		 * send_vblank_event()，这里照抄该顺序。
+		 */
+		spin_lock_irqsave(&dev->event_lock, flags);
+		e = crtc->state->event;
+		if (e) {
+			crtc->state->event = NULL;
+			drm_crtc_send_vblank_event(crtc, e);
+			done++;
+		}
+		spin_unlock_irqrestore(&dev->event_lock, flags);
+	}
+	drm_modeset_unlock_all(dev);
+
+	if (done)
+		DRM_INFO("mwv207: completed %d pending flip event(s) after hang reset\n",
+			 done);
+
+	drm_kms_helper_hotplug_event(dev);
+	drm_dev_exit(idx);
 }

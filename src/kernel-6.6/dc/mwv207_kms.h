@@ -44,4 +44,5 @@ void mwv207_kms_fini(struct mwv207_device *jdev);
 
 int mwv207_kms_suspend(struct mwv207_device *jdev);
 int mwv207_kms_resume(struct mwv207_device *jdev);
+void mwv207_display_recover(struct mwv207_device *jdev);
 #endif

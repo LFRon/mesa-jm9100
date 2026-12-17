@@ -18,6 +18,7 @@
 #include <drm/gpu_scheduler.h>
 #include "mwv207.h"
 #include "mwv207_sched.h"
+#include "dc/mwv207_kms.h"
 #include "mwv207_bo.h"
 #include "mwv207_ctx.h"
 #include "mwv207_db.h"
@@ -227,6 +228,9 @@ static enum drm_gpu_sched_stat mwv207_sched_timedout_job(struct drm_sched_job *j
 #else
 	drm_sched_start(&sched->base, true);
 #endif
+
+	if (sched->pipe->jdev)
+		mwv207_display_recover(sched->pipe->jdev);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
 	return DRM_GPU_SCHED_STAT_RESET;
