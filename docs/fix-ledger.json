@@ -1,0 +1,946 @@
+[
+ {
+  "id": "FIX-c9461865",
+  "path": "src/kernel-6.6/mwv207_drm.h",
+  "line": 135,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 由寄存器 0x9b0190 解出的显存总量, 单位 MB。 供 UMD 的 PIPE_CAP_VIDEO_MEMORY 上报, 取代 UMD 侧写死的 2048。"
+ },
+ {
+  "id": "FIX-ea7f53e6",
+  "path": "src/kernel-6.6/mwv207_drv.c",
+  "line": 77,
+  "module": "kmd",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-f77cc790",
+  "path": "src/kernel-6.6/mwv207_drv.c",
+  "line": 146,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 暴露显存/GTT 用量给应用, 让 PureLive 这类客户端能在 分配前看到余量(用户反馈文档里明确提到 sysfs 无 mem_info_* 无法预判)。 沿用标准 DRM 驱动的 mem_info_vram_* / mem_info_gtt_* 命名。"
+ },
+ {
+  "id": "FIX-0aa7f2be",
+  "path": "src/kernel-6.6/mwv207_drv.c",
+  "line": 161,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 6.6 内核 ttm_resource_manager_usage() 返回字节数, 不能再乘 PAGE_SIZE (旧版返回页数)。重启后核对 vram_used < total。"
+ },
+ {
+  "id": "FIX-3cb2c557",
+  "path": "src/kernel-6.6/mwv207_drv.c",
+  "line": 447,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 把硬件解出的显存大小交给 UMD (op=1/key=5 查询)。"
+ },
+ {
+  "id": "FIX-cc57ab07",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 27,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": PureLive 交互(proactive)分流阈值。 本机 DMA32 zone 不存在、GPU 只有 32 位 PTE、无 IOMMU, GTT(TT) 物理 硬顶 ~1.8GB。TT 填满后每次新分配都先撞 TT, TTM 用 GFP_DMA 在 ZONE_DMA 见底时 direct reclaim 自旋 -> 交互卡顿(打开设置页卡死)。 VRAM 是独立 ~2GB 池。TT 用量超过该阈值(MiB)时, 新 GTT BO 直接把 VRAM 放进 placeme"
+ },
+ {
+  "id": "FIX-141cbcbb",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 50,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": 交互卡死修复 —— mwv207_bo_fault_reserve_notify() 返回的是 int errno（可能是负值，如 -ENOMEM）。原代码把它的返回值 直接赋给 vm_fault_t（unsigned int）并 return，负值会变成 0xFFFFFFF4 之类，其中含 VM_FAULT_COMPLETED(0x4000) 位。 mm 核心看到 VM_FAULT_COMPLETED 会认为 fault handler 已经自己释放了 mmap_loc"
+ },
+ {
+  "id": "FIX-8ee291aa",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 124,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": proactive 分流 —— TT 高水位时让新 GTT BO 直接 优先 VRAM, 避免先撞满的 TT 触发 GFP_DMA direct reclaim 自旋。 读 TT usage 的方式与 mem_info_gtt_used_show() 一致(注意 6.6 的 ttm_resource_manager_usage() 返回字节数, 不要乘 PAGE_SIZE)。"
+ },
+ {
+  "id": "FIX-6e95a6fa",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 144,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高 dma32_pages_limit 也无效。VRAM 是独立的 ~2GB 池且几乎全空, 分配失败时把 VRAM(0x2) 加进 placement 再试一次, 让 TTM 优先落 VRAM(BAR2 256M"
+ },
+ {
+  "id": "FIX-2bfa3595",
+  "path": "src/kernel-6.6/mwv207_pipe_dec.c",
+  "line": 196,
+  "module": "kmd",
+  "category": "sync",
+  "text": ": 厂商 KMD 的 DecFlushRegs 在写 DEC_E(0x004) 之前读一次 iatubar 的 JMD_REG_TEST(0x9B0160)，那是 PCIe posted-write 的刷新屏障 —— 读另一个 BAR 才会把挂在总线上的写事务真正推下去。 只读本窗口的 0x4（mmio bar）不等价： 同一个 BAR 的读不保证冲刷前序写。 缺这个屏障时 CLK_GATE(0x008) 可能还在 总线上，芯片在时钟未开时就收到 DEC_E， JPEG 首帧"
+ },
+ {
+  "id": "FIX-c48cc18f",
+  "path": "src/kernel-6.6/mwv207_pipe_dma.c",
+  "line": 675,
+  "module": "kmd",
+  "category": "format",
+  "text": ": 对齐粒度做成可调，便于 A/B。 lite 机型原为 32（burst=5），但该机 PCIe 为 Gen3 x8(7.88GB/s)， 实测 DMA 仅 2.7GB/s，离链路很远，对齐/burst 可能是限制因素。"
+ },
+ {
+  "id": "FIX-b0024833",
+  "path": "src/kernel-6.6/mwv207_ttm.c",
+  "line": 162,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": 交互卡顿修复 —— 本机 DMA32 zone 不存在，GTT 硬顶 约 1.8GB（32 位 PTE 决定）。ZONE_DMA 见底时 TTM 默认的 GFP 带 __GFP_DIRECT_RECLAIM，会在同步路径里自旋几十秒（表现为主页面卡顿、 io.flutter.rast 100% CPU）。这里让页分配在少数几次重试后快速失败， 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取 ctx->g"
+ },
+ {
+  "id": "FIX-3787ad47",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_context.h",
+  "line": 171,
+  "module": "umd/gallium",
+  "category": "capability",
+  "text": ": E2 —— 绘制序号必须跟着 context 走。 原来 mwv207_config_draw() 里写的是函数内 static uint32_t draw_count， 被所有 context 共享：多 context（应用多线程 + 驱动内部 blit/query context）时序号会互相串，且每帧递增无上限。硬件侧 0xE27 (MWV207REG_DRAW_ID) 是 32 位自由计数器，语义上就是\"这次绘制是第几次\"， 每个 context 各自计数即可。"
+ },
+ {
+  "id": "FIX-d132fc14",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_context.h",
+  "line": 185,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-08eb636e",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_context.h",
+  "line": 190,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 双源混合在硬件上没有 SRC1 因子(见 mwv207_blend.c 的 alpha_func[] 表), 只能把混合降级进片元着色器, 而 lower_dual 会把 因子/方程/blend color 直接烘焙进二进制。因此这些内容也必须进缓存键, 否则先编译出来的那一份会被后面的不同混合状态复用 -> 颜色全错 (火狐 LCD 文字被彩色竖条覆盖的根因)。"
+ },
+ {
+  "id": "FIX-d132fc14",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_context.h",
+  "line": 198,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-d132fc14",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_context.h",
+  "line": 206,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-f8425cf9",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_query.h",
+  "line": 53,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-60fcd638",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_screen.h",
+  "line": 44,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": KMD 上报的真实显存大小 (MB)。"
+ },
+ {
+  "id": "FIX-91059953",
+  "path": "src/mwv207-umd/drivers/mwv207/include/mwv207_state.h",
+  "line": 133,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": E9 —— 删掉 mwv207_context_zsa_init() 的声明。 全树没有任何定义、也没有任何调用者（zsa 相关状态是在 mwv207_state.c 的 mwv207_context_state_init() 里直接赋回调的， 只有 vertex/blend 有独立的 _init）。留着声明会让人误以为存在 一个未接入的初始化步骤；若真有人照着调用会在链接期失败。"
+ },
+ {
+  "id": "FIX-da0fa74d",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_blit.c",
+  "line": 35,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-da0fa74d",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_blit.c",
+  "line": 1030,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-da0fa74d",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_blit.c",
+  "line": 1073,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-1d8cf569",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_context.c",
+  "line": 113,
+  "module": "umd/gallium",
+  "category": "sync",
+  "text": ": 显示控制器(WIN0/overlay)直接扫描客户端缓冲，与 GPU 渲染之间没有任何同步原语：GPU 还在自下而上光栅化时，扫描已经从上往下 读，于是画面上半是上一帧、下半是这一帧（横向撕裂、未画完的黑带）。 copy 路径没事，因为服务器的 blit 和客户端绘制在同一条 GPU 队列里， 天然一前一后。这里在 glXSwapBuffers 的提交点之后等附件真正画完， 把顺序补回来。env MWV207_SWAP_SYNC=1 打开（默认关）。"
+ },
+ {
+  "id": "FIX-0d03e29e",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_context.c",
+  "line": 160,
+  "module": "umd/gallium",
+  "category": "sync",
+  "text": ": O5 —— submit 失败时 mwv207_drm_cmdbuf_commit() 会让 out_fence_fd 保持 -1（只在 !err 时写该值）。此前这里照样调用 fence_create(-1)：该 fence 的 fence_wait() 恒返回 true，调用者会把 一次提交失败当成\"已完成\"，等于把失败伪装成成功。改为不返回 fence； Mesa 前端对 *fence == NULL 都有判空（st_finish 与 st_manager 的 ST"
+ },
+ {
+  "id": "FIX-bfc2e77b",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 889,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": E2 —— 见 include/mwv207_context.h 的 draw_count 注释。 原来的函数内 static 会让所有 context 共享同一个计数器。"
+ },
+ {
+  "id": "FIX-c8e1ece2",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1016,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": E4 —— 没有深度附件时也要用到 FS 的 useFragCoord 位，但原来直接解引用 ctx->shader_states[PIPE_SHADER_FRAGMENT]。 该指针在 \"只设了 framebuffer 还没 bind_fs\" 的窗口内可以为空 （例如 clear 之后紧跟的第一次绘制、或应用先 FBO 再 shader 的 顺序），此时是空指针解引用。同一函数上面几行的 ps_modify_z 已经用了 && 短路做同样的保护，这里照抄。"
+ },
+ {
+  "id": "FIX-cf059ef6",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1044,
+  "module": "umd/gallium",
+  "category": "quirk",
+  "text": ": 0x528 (PE_EXTRA_REFERENCE, 厂商 0x14A0) 是全局单份的 \"backside reference\" 寄存器, 而 mwv207_set_stencil_ref() 在 set 时已把 stencil_back_reference[0/1] 按 [背面,正面] 语义填好 ([0]=(ref_value[1]&0xFF)|~0x1FF, [1]=(ref_value[0]&0xFF)|~0x1FF, 见 mwv207_state.c:320-3"
+ },
+ {
+  "id": "FIX-a09871ee",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1090,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-28a9c317",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1125,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": 顶点着色器原来只在 create/bind shader_state 时选一次，之后 采样器视图变化（例如绑定了 RGBA32F 这类 128 位纹理、需要把 4x32 位纹素取样 拆成两次 64 位取样）不会让它重编译 → VS 里 texelFetch 只拿到 x/y。 这里让 VS 每次绘制前与 FS 一样重新核对 shader key。"
+ },
+ {
+  "id": "FIX-dbe14867",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1129,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 指纹在 update_shader 里算好，供 set_current_shader 用。 判据必须是\"这份二进制依赖的状态是否真的变了\"，而不是\"状态设置调用过没有\"： 火狐每帧都会重新调用 set_sampler_views()（且每帧绑定的视图数量不同， 尾部未用的槽会被解绑），所以指纹不能带\"绑了几个\"这类调用计数，只能带 内容：按 stage 分开、只看该槽的视图是否走 128 位取样。实测这样之后 编译次数从每秒 100 次降到启动期一次性。"
+ },
+ {
+  "id": "FIX-85a7c374",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1166,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 双源混合的因子/方程/blend color 会被 lower_dual 烘焙进着色器二进制，必须参与缓存键。"
+ },
+ {
+  "id": "FIX-15c494c9",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1181,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": lower_dual 把\"读回渲染目标\"用的采样器槽号 (ctx->info.dsbi.sampler_index = 本次 draw 已绑定的视图数)编译进着色器。 该槽号随每次 draw 的视图数量变化, 但着色器变体键里原来没有它 —— 于是火狐同一个 ps_text_run 变体在\"绑 1 张字形图集\"和\"绑 2 张\"的 draw 之间复用, texelFetch 就落到别的纹理上, 整页文字乱码。 把槽号并进指纹, 让每个视图数量各自拥有正确的变体。"
+ },
+ {
+  "id": "FIX-ed228cf7",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1223,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": Firefox/GitHub 崩溃 (SIGSEGV 0x48)。原代码无条件解引用 cbufs[0]；没有颜色附件（GitHub 站点导航条会短暂切到无 cbuf 的 FBO）时 dual-source blend 无从谈起：关掉 is_dual 跳过绑定，让编译器不走 lower_dual（那里解引用 sampler_views[4][sampler_index]，槽上没视图 就是空指针）。"
+ },
+ {
+  "id": "FIX-5969cebf",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1308,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 视图与采样器状态必须绑在同一个槽上。原来视图绑在 num_sampler_views[FS]（尾部 NULL 会回缩），而 sampler_index 记的是 num_samplers[FS]（不回缩），两者经常不等 —— lower_dual 按 sampler_index 取视图时拿到 NULL 或错位视图 → 编译期解引用 ->texture 崩溃 (crash_address 0x48)。统一用视图计数。"
+ },
+ {
+  "id": "FIX-a09871ee",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_draw.c",
+  "line": 1425,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-38153fe8",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_format.c",
+  "line": 134,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": 16-bit normalized sampler formats. Required by GL_ARB_ES3_compatibility (ETC2-emulation formats, st_extensions.c) which in turn gates ARB_ES3_1_compatibility / ARB_ES3_2_compatibility, and also by 10-bit P010/P016 video planes. Codes take"
+ },
+ {
+  "id": "FIX-d32fe882",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_format.c",
+  "line": 144,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": "2026-11-03: the 16-bit normalized sampler codes 0x32-0x36 (RGBA16_UNORM/SNORM, RG16_UNORM/SNORM, R16_SNORM) decode to zero on the 0x1F76 GPU: forcing the working R16_FLOAT texture to code 0x36 still samples 0, while the same texture with co"
+ },
+ {
+  "id": "FIX-eefaa4e3",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_format.c",
+  "line": 222,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": TX_CONFIG2 INTEGER_SIGN_EXTENSION (bits 19:18) only applies to PURE INTEGER textures (SIGNED8/SIGNED16). The old test fired on SNORM formats too, which set SIGNED16 on e.g. R16_SNORM/RG16_SNORM and made the sampler return 0 for them. Keep"
+ },
+ {
+  "id": "FIX-1fabc0f4",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_format.c",
+  "line": 467,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": 16-bit normalized formats for the BLT/image-layout space. mwv207_get_image_info() takes the resource's image format from mwv207_get_blit_desc(), NOT from texture_infos[]. Without entries here the fallback guesses by block size and lands o"
+ },
+ {
+  "id": "FIX-a52400dd",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_query.c",
+  "line": 254,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-0c15811a",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_query.c",
+  "line": 294,
+  "module": "umd/gallium",
+  "category": "capability",
+  "text": ": E7 —— 这几类查询的 begin_query 只 break、不发射任何 寄存器（硬件侧没有对应的计数器），所以这里根本拿不到数据。 原实现落到 default 的 unreachable()，release 构建下 unreachable 是 __builtin_unreachable()，等于把\"不支持\"变成未定义行为 —— 一旦应用真的用 GL_ARB_pipeline_statistics_query，就是随机崩溃。 正确做法是按 Gallium 契约返回 f"
+ },
+ {
+  "id": "FIX-a52400dd",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_query.c",
+  "line": 330,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-a52400dd",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_query.c",
+  "line": 420,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-cde41f9a",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 66,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": the 16-bit normalized formats must stay LINEAR. mwv207_transfer_map()/unmap() move texel data through a linear staging resource and copy it into the tiled resource with a 2D blit (mwv207_blit_resource_box()). For these formats the blit do"
+ },
+ {
+  "id": "FIX-869d917f",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 158,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 平铺元数据 BO 也可能分配失败; 原来紧接着就 bo_map(tile->bo) 解引用 bo->logical, 同样是段错误来源。失败时 返回错误, 让 mwv207_set_miptree 把资源降级成线性模式。"
+ },
+ {
+  "id": "FIX-72a54308",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 384,
+  "module": "umd/gallium",
+  "category": "hang",
+  "text": ": BO 创建失败绝不能返回一个 bo==NULL 的 resource。 原来这里直接 return &res->base, 上层拿到后第一次 bo_map(ctx->ws, res->bo) 会 deref bo->logical, 直接段错误 —— 表现就是应用只打一行 \"failed to create bo\" 然后窗口无声消失(用户反馈的 PureLive 卡死)。 对照 vendor 22.3.7 的写法: 释放并报告失败, 让 Mesa 走常规 error pa"
+ },
+ {
+  "id": "FIX-06f85c49",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 666,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": P6 —— 缓冲区写入（glBufferSubData / 映射写）必须 等 GPU 吃完该 BO。WebRender 每帧往 UBO 里写大量\"每 draw 的变换矩阵\"， 如果上一批命令还在流水线里，CPU 的新写入会让在途 draw 用上新矩阵， 表现为某一批图元被缩放/平移到别处（Firefox 标签栏出现\"微缩 chrome\"）。 只在纯写时等待：读路径本身已有 valid_buffer_range 判断。"
+ },
+ {
+  "id": "FIX-0baf9406",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 671,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": N19 —— PERSISTENT/UNSYNCHRONIZED 的写映射由调用者自己 负责顺序：Mesa 的常量/顶点上传用的是 1 MB 环形缓冲，每次 map 的区间都不同 （实测 box.x 每次递增 24 B），环形推进本身避免了与在途 GPU 读写冲突。 此前这里按 valid_buffer_range 相交就强制提交 + 无限等待，导致 client-array 形态每 draw 2 次 ioctl、26–44 µs/draw（VBO 形态只要 0.5 µs"
+ },
+ {
+  "id": "FIX-113ea5f1",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 978,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18"
+ },
+ {
+  "id": "FIX-7e313b4a",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 265,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 128 位纹理拆分用 16 字节向量读写。 原实现每个纹素做 4 次 u32 读 + 4 次 u32 写，而这三个 BO 都是 未缓存(WC)的显存映射 —— 逐标量访问在 ARM 上是 ~50MB/s 量级， 实测 1024x20 的一张 GPU cache 纹理要 11ms，火狐 14 秒里 split 2460 次共吃掉 5.4 秒 CPU。改用 uint4 载入 + 两个 uint2 写出， 每纹素访问次数由 8 降到 3，实测提速约 2.5 倍。"
+ },
+ {
+  "id": "FIX-347d7cf5",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 278,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 逐行用 cache 中转做大块顺序读写。 三个 BO 的都是未缓存(WC)显存映射：对 WC 内存做逐 8 字节散写 实测只有 ~100MB/s（1024x20 一张 6.7ms）。改成 1 次顺序读整行 -> 在普通内存里拆成 rg/ba 两行 -> 2 次顺序写整行 全部是满 cache line 的顺序访问。"
+ },
+ {
+  "id": "FIX-54b18bc7",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 365,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 同 split —— 逐标量散写 WC 显存只有 ~100MB/s。 改为「整行读 rg / 整行读 ba -> 在普通内存里做 tile 置换 -> 整行写回」。"
+ },
+ {
+  "id": "FIX-e21e2ab3",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 1005,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 采样器状态变了才递增代数（z32_shadow 判定依赖它）"
+ },
+ {
+  "id": "FIX-bd2017b2",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 1085,
+  "module": "umd/gallium",
+  "category": "format",
+  "text": ": 这里原来先把全局 ctx->info.tex_128bit 清成 false，再按本次 绑定的视图置位 —— 于是\"最后绑定的那个 stage\"说了算。实际顺序是顶点着色器 先绑、片元着色器后绑，VS 编译时看到的是 tex_128bit=0 → 永远不做 128 位取样 拆分，RGBA32F 的 texelFetch 在 VS 里只回 64 位（z/w 丢成 (0,1)）。 改为不在入口清零，循环结束后跨所有 stage 重算。"
+ },
+ {
+  "id": "FIX-1301838d",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_sampler.c",
+  "line": 1123,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 跨 stage 重算 —— 只要任何一个 stage 还绑着 128 位视图， 各 stage 的着色器就必须保留 128 位取样拆分（tex_record 保证只有真正绑了 128 位视图的槽会被拆）。"
+ },
+ {
+  "id": "FIX-af7510f2",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 49,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 取真实显存大小(MB)。 1) DRM_IOCTL_MWV207_INFO op=1 key=DRM_MWV207_VRAM_SIZE_MB —— KMD 在 probe 时把 mwv207_vram_size() 从寄存器 0x9b0190 解出的值写入 info db; 2) 老 KMD 没有该 key: 读 sysfs mem_info_vram_total (同一寄存器值); 3) 都拿不到才用 2048 (JM9100 常见配置)。"
+ },
+ {
+  "id": "FIX-953e8bb5",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 192,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 之前这里返回 0，是为了绕开“cap 声明了但 pipe_context::render_condition 没人实现 → cso_context.c:965 解引用 NULL 函数指针 SIGSEGV”。但桌面 GL 的 ver_3_0 门控里点名要 NV_conditional_render（model version.c:260-289），关掉它会把 GL 从 4.0 直接砍到 2.1 —— 代价太大。 真正的修法是把钩子实现出来（mwv207_query.c 的 "
+ },
+ {
+  "id": "FIX-452050dc",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 241,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": PIPE_CAP_VIDEO_MEMORY 的单位是 MB, 不是字节。 原来返回 (1024 << 20) = 1 GiB 字节数, 于是 glxinfo -B 报 \"Video memory: 1073741824MB\" (约 1024 TiB), 所有按显存决定画质/ 纹理预算的应用与游戏都会被误导。 先前只修了单位、数值仍写死 1024; 本机实际显存为 2 GiB —— KMD 的 mwv207_vram_size() 已从寄存器 0x9b0190 & 0x7 "
+ },
+ {
+  "id": "FIX-aa9efebd",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 331,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": 双源混合（WebRender 的 LCD 次像素文字 ps_text_run ALPHA_PASS,DUAL_SOURCE_BLENDING 用 GL_SRC1_COLOR/SRC1_ALPHA） 在我们的实现里依赖 nir/mwv207_lower_dual.c 的手工 lower —— 把混合搬进 片元着色器、并按编译期烘焙的 blend_state 计算因子。火狐出现\"文字被 彩色竖条覆盖\"的页面，用软件渲染（llvmpipe）正常，用我们驱动必然复现， 其余 GL"
+ },
+ {
+  "id": "FIX-fcd0661e",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 421,
+  "module": "umd/gallium",
+  "category": "capability",
+  "text": ": 反相谓词由 mwv207_check_render_cond() 的 render_cond_cond 分支直接支持，声明即可。"
+ },
+ {
+  "id": "FIX-bd7da8c6",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_screen.c",
+  "line": 425,
+  "module": "umd/gallium",
+  "category": "capability",
+  "text": ": 这里原本靠 gallium 默认值返回 1（见 src/gallium/auxiliary/util/u_screen.c:213-214），于是 st 会让 GL_ARB_buffer_storage 出现在扩展串里（st_extensions.c:761 { o(ARB_buffer_storage), PIPE_CAP_BUFFER_MAP_PERSISTENT_COHERENT }）。 但驱动既没实现 pipe_context::buffer_storage，也没"
+ },
+ {
+  "id": "FIX-527080d3",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_shader.c",
+  "line": 900,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": F.3.3 —— 每次编译前清零颜色输出个数。"
+ },
+ {
+  "id": "FIX-79c3a6ac",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_shader.c",
+  "line": 985,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": ": 指纹要参与\"缓存查找\"，而不是查到了再原地重编译。 火狐每帧的采样器视图布局都在变（绑定的槽数 0..6 浮动），同一个 shader_state 会被轮流用于多种布局；若只比较 key 后再重编译，同一份 二进制就被反复推倒重来（实测 1874 次/13 秒）。让布局不同的二进制各自 成为 shader_list 里的独立条目后，热身完就只剩链表查找。"
+ },
+ {
+  "id": "FIX-d842bad4",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_shader.c",
+  "line": 1013,
+  "module": "umd/gallium",
+  "category": "other",
+  "text": "/"
+ },
+ {
+  "id": "FIX-e99c3e06",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
+  "line": 376,
+  "module": "umd/nir",
+  "category": "memory",
+  "text": ": 这块 BO 是该 context 的\"着色器二进制 arena\", 每个变体 占 code_size*4*2 字节, 而原来只按 code_size*4*16 申请(-> 实际只放得下 8 个变体)。双源混合把混合状态烘焙进着色器后变体数量 暴涨(火狐每个不同的 blend color/因子组合一个变体), 一页网页就能 撑爆 -> 下面那句 assert 触发 abort, 表现为\"打开网页就崩溃\"。 起步给 2 MB(约数百个变体), 并把越界改成警告而不是 abor"
+ },
+ {
+  "id": "FIX-cbcc4107",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
+  "line": 442,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": 同一个 struct mwv207_shader 会被重编译多次 —— 采样器视图 / 帧缓冲变化命中新的 shader key 时，mwv207_set_current_shader() 会再调一次 mwv207_compile_shader()。而 infile/outfile/link 这三份\"本次编译产物\"挂在 shader 上（不在本次编译上下文 c 里），填充时用的是 sf->num_reg = MAX2(sf->num_reg, idx + 1) / sf-"
+ },
+ {
+  "id": "FIX-b26e4dd4",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
+  "line": 465,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": "/"
+ },
+ {
+  "id": "FIX-01da785c",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
+  "line": 713,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": 本函数是完整的 varying 匹配/链接过程, 走到这里即链接成功。 原来恒 return false, 而所有调用者 (mwv207_shader.c:322/450/579) 都不检查 返回值, 一旦未来有人检查就会把成功当失败。语义化返回 true。"
+ },
+ {
+  "id": "FIX-3088ee8a",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.h",
+  "line": 134,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": F.3.3 —— 已设置的颜色输出个数（1..8）。 原来 dump 时靠 \"reg != 0\" 判终止，而 r0 是合法寄存器。"
+ },
+ {
+  "id": "FIX-1ccdc0f0",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.h",
+  "line": 153,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": "/"
+ },
+ {
+  "id": "FIX-12233bbf",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_disasm.c",
+  "line": 642,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": 原公式 inst_type = bit0 | (bit1_2 << 1) 与汇编器 mwv207_assemble() (nir/mwv207_common.c:264-326) 的编码相反: assemble 把 type_bit2=(type>>2)&1 写进 dword1[21] (即 inst_type_bit0 所在位), 把 type_bit01=type&3 写进 dword2[31:30] (即 inst_type_bit1_2)。 位序交换导致 type"
+ },
+ {
+  "id": "FIX-5e48735a",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_disasm.c",
+  "line": 1254,
+  "module": "umd/nir",
+  "category": "format",
+  "text": ": F.3.2 —— 断言写的是 %2，但下面循环步长是 4， 非 4 对齐的 sizedwords（例如截断的 shader、或只 dump 前若干条时） 会在最后一次迭代越界读 3 个 dword。改成 %4 与循环一致。"
+ },
+ {
+  "id": "FIX-85224d71",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_disasm.c",
+  "line": 1317,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": F.3.3 —— 原来用 \"!= 0\" 当终止条件，但 0 是合法 寄存器号（r0）。只要 RT0 的颜色输出落在 r0，后面的 RT1..RT7 就都不会 打印。改用编译期记录的个数。"
+ },
+ {
+  "id": "FIX-ee459b1b",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_lower.c",
+  "line": 467,
+  "module": "umd/nir",
+  "category": "format",
+  "text": ": 矩形纹理（GL_TEXTURE_RECTANGLE）的坐标**不做缩放**。 硬件在采样器状态里已被 st 告知该视图的坐标是\"未归一化\"的 （st_atom_sampler.c:80 对 GL_TEXTURE_RECTANGLE 置 unnormalized_coords=1， 驱动把它编到 sampler ctrl0 的 bit15：ALIGN_BIT(!unnormalized_coords,0xF)）， 所以 text() 的像素坐标与 texelFetch() "
+ },
+ {
+  "id": "FIX-38650797",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_lower.c",
+  "line": 971,
+  "module": "umd/nir",
+  "category": "compiler",
+  "text": ": 查采样器视图必须用\"本着色器所属 stage\"。 原来写死 PIPE_SHADER_FRAGMENT：顶点着色器做 128 位取样拆分时， ctx->sampler_views[FRAGMENT][i] 往往是 NULL → 段错误（实测 exit 139）。"
+ },
+ {
+  "id": "FIX-24abe7f6",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_lower.c",
+  "line": 1035,
+  "module": "umd/nir",
+  "category": "memory",
+  "text": ": 128 位纹素取样要按\"本着色器所属 stage\"查记录与视图。 原来一律用 PIPE_SHADER_FRAGMENT，顶点着色器因此永远走不到拆分， 硬件只回 64 位 → z/w 变成 (0,1)（WebRender 的 sGpuCache/sPrimitiveHeadersF 都是 RGBA32F，于是矩形被 rect_clamp 夹成退化矩形、页面图元全不可见）。"
+ },
+ {
+  "id": "FIX-5680fb38",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_lower_dual.c",
+  "line": 29,
+  "module": "umd/nir",
+  "category": "capability",
+  "text": ": 双源混合(dual source blending)的硬件支持说明 硬件混合单元没有 SRC1 因子: mwv207_blend.c 的 alpha_func[] 表在 SRC1_COLOR(9)/SRC1_ALPHA(10)/INV_SRC1_*(25/26) 处是 ~0U。因此驱动只能把 双源混合降级进片元着色器: 读回当前渲染目标(拷贝成纹理)作为 dst, 用 src(第一个输出) 与 src1(第二个输出, GL 的 index=1) 计算最终颜色。 之前的实现"
+ },
+ {
+  "id": "FIX-c435a726",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_lower_shared_atomic.c",
+  "line": 111,
+  "module": "umd/nir",
+  "category": "quirk",
+  "text": ": release 构建定义 NDEBUG 时 assert(0) 被编译掉, 随后 return NULL 会被调用方 (lower_instr) 直接当基址用 → 空指针解引用。 保守处理: 打印告警并返回 NULL, 让调用方跳过本次原子操作降级, 而不是在 release 下悄悄产生未定义行为。"
+ },
+ {
+  "id": "FIX-0e35b31d",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_ra.c",
+  "line": 822,
+  "module": "umd/nir",
+  "category": "memory",
+  "text": ": 原循环无上限且循环体只释放 c->g/c->live_map —— 不重建就再次进入 mwv207_ra() 会 use-after-free; 若 spilling 永不收敛 (mwv207_spill_reg() 找不到候选时 assert(false), release 下是 __builtin_unreachable()) 则死循环冻结应用。加上限, 失败时明确报错退出。"
+ },
+ {
+  "id": "FIX-6a3446ca",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/common/mwv207_video_cs.c",
+  "line": 120,
+  "module": "umd/video-codec",
+  "category": "sync",
+  "text": ": 必须初始化为 -1。submit 失败时 cmdbuf_commit() 不再写 *out_fence_fd（见 mwv207_drm_cs.c 的 O4 修复）， 未初始化的话下面 fence_create() 会拿一个栈上垃圾 fd 去 sync_wait()。"
+ },
+ {
+  "id": "FIX-0cae65b2",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/common/mwv207_video_cs.c",
+  "line": 129,
+  "module": "umd/video-codec",
+  "category": "sync",
+  "text": ": O5 —— submit 失败时 cmdbuf_commit() 保持 *out_fence_fd == -1（见 mwv207_drm_cs.c 的 O4/O5 修复），此时 fence_create(-1) 会造出一个\"永远就绪\"的 fence，应用据此跳过等待， 把失败伪装成完成。fd<0 时不创建 fence，让上层把这次提交当失败。"
+ },
+ {
+  "id": "FIX-42b266ee",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_h264.c",
+  "line": 2083,
+  "module": "umd/video-codec",
+  "category": "codec",
+  "text": ": 此处原有一句 `set_reg(reg_buf, JMDEC_BITPLANE1_E, 0);`。 查原厂 mwv207_video_dec_8170table.h 的 {word,width,shift} 表：word 7 上 bit31/30/29 两个名字共用 —— BITPLANE0/1/2 与 CABAC/BLACKWHITE/ DIR_8X8_INFER 逐位同名同址（第 137/139/143 与 147/148/149 项）。这不是 抄错，而是寄存器按 c"
+ },
+ {
+  "id": "FIX-8267116d",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_hevc.c",
+  "line": 1060,
+  "module": "umd/video-codec",
+  "category": "memory",
+  "text": ": 原代码把 pic_height 取成 bit_depth_chroma_minus8 （0 或 2），于是 height64 = 0（8bit）或 64（10bit），tile 专用的 filter/BSD/SAO RAM 全部按错误高度分配与偏移。720p + 2 tile 列时 三块 RAM 合计 3840 B 恰好落在一个 4 KB 页内，所以此前实测无差异； tile 列数或高度再大就会写到 BO 之外。这里改用真实的帧高 （SPS 的 pic_height_in"
+ },
+ {
+  "id": "FIX-b68344c9",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 277,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 码流补零 —— 让宽度不是 128 像素粒度的 JPEG 真正走硬解。 MWV207 的 JPEG 核按 PIC_MB_WIDTH=（128 像素为单位）的列数扫码流，也就是 每行 ceil(w/128)*8 个 MCU；而 JPEG 码流里只有 ceil(w/16) 列。缺的列在 **每行末尾**，硬件于是把下一行的数据当成上一行剩下的 MCU 吃掉 —— 表现 就是“第一行正确、之后整体斜移”（实测 320/448/160 全是这种形态）。 对策：把熵编码段（ECS）"
+ },
+ {
+  "id": "FIX-084f1f0e",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 763,
+  "module": "umd/video-codec",
+  "category": "hang",
+  "text": ": 必须和 H.264/HEVC/VP9 一样先铺 common config。 其中 JMDEC_DEC_CLK_GATE_E = DEC_X170_INTERNAL_CLOCK_GATING(=1) 是 解码器内部时钟门控的开关；JPEG 原来漏了这一步，reset 留下的 CLK_GATE_E = 0 一直生效，DEC_E 一拉高就报 STRM_CORRUPTED。"
+ },
+ {
+  "id": "FIX-3c9989d1",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 826,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 解码器内部按 ceil(w/128)*128 行进（PIC_MB_WIDTH 的 单位是 128 像素），PPU 若按 w 取输入行宽，行推进就和解码器不一致： 第一行对、之后整体斜移。MWV207_JPEG_PPINPAD 可现场 A/B： 未设/0 -> 老行为（IN_WIDTH = w） 1 -> IN_WIDTH = ceil(w/128)*128 N -> IN_WIDTH = N（手工试别的值）"
+ },
+ {
+  "id": "FIX-dacd1610",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 840,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 解码器内部输出的行推进量。默认由 IN_WIDTH 推导，宽度 不是 128 对齐时会和解码器实际写的 MCU 列数（ceil(w/128)*8 列）不一致， 表现为第一行对、之后整体斜移。MWV207_JPEG_PPSTRIDE 直接指定 Y 行跨度， C 跨度默认取其一半（可用 MWV207_JPEG_PPSTRIDE_C 覆盖）。"
+ },
+ {
+  "id": "FIX-4bbee3bd",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 1139,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 宽度不是 128 像素粒度时，把 ECS 重排成硬件期望的 ceil(w/128)*8 列（每行末尾补全零 MCU）。前提是输出面的 Y stride 已经 覆盖补出来的宽度，否则多出来的列会写越行尾到下一行 —— 这时宁可不补， 让上层（VA 前端）拒绝掉这个尺寸、回落软件解码。"
+ },
+ {
+  "id": "FIX-62129bb6",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_jpeg.c",
+  "line": 1216,
+  "module": "umd/video-codec",
+  "category": "hang",
+  "text": ": 硬件按 ceil(w/128)*128 解码，宽度对齐余量 slack>=16 时 多出的 MCU 列会越过 ECS 末尾继续读流缓冲。缓冲若紧贴 ECS 结尾，读到的是 未定义数据 -> STRM_CORRUPTED(bit1) + 2s TDR（实测 320/368/448/645 全错， 而 slack<=14 的 256/376/500/512 正常）。给流缓冲尾部留 8KB 零填充， 让越界 MCU 读到 0 字节（Huffman 里的合法 EOB），解码得以正"
+ },
+ {
+  "id": "FIX-d9b8cc60",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_vp9.c",
+  "line": 648,
+  "module": "umd/video-codec",
+  "category": "codec",
+  "text": ": B2 —— 参考槽副本的\"跨解码器实例\"移交。 客户端在分辨率变化时会重建 VA context（ffmpeg 的 vaapi 解码器就这么做）， Mesa 随之销毁并重建 pipe_video_codec，我们私有的 ref_store（参考槽副本）就会 跟着新实例一起归零。于是分辨率变化后的第一帧 inter 会命中 \"reference (slot N) has no decoded picture\" 而被跳过 —— 官方向量 vp90-2-21-resize_in"
+ },
+ {
+  "id": "FIX-27166a48",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_vp9.c",
+  "line": 713,
+  "module": "umd/video-codec",
+  "category": "memory",
+  "text": ": B2 —— 参考槽副本不跟着状态一起丢，交给下一个实例。 scratch 仍在下面释放（它是本实例的暂存区，参考槽不依赖它）。"
+ },
+ {
+  "id": "FIX-ccf204ae",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_vp9.c",
+  "line": 795,
+  "module": "umd/video-codec",
+  "category": "codec",
+  "text": ": B2 —— 接手上一个解码器实例留下的参考槽副本（如果有）， 见 vp9_ref_carry 处的说明。"
+ },
+ {
+  "id": "FIX-24f0665d",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_dec_vp9.c",
+  "line": 1867,
+  "module": "umd/video-codec",
+  "category": "quirk",
+  "text": ": 与 H.264 一样把本帧编程的寄存器写进 `mwv207_video_reg.dump`（只在 `mwv207_debug=video` 时产生输出）， I-5 这一类\"解码结果不对\"的问题要靠它对照正常帧的寄存器取值。 注意要在所有 set_reg 之后、提交之前调用。"
+ },
+ {
+  "id": "FIX-15e336cf",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_video_dec.c",
+  "line": 249,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 原实现位深 >8 时无条件 out_p010=1, 却不看 outsurface 实际是什么 buffer——target 为 NV12 时 PPU 会按 P010(pixel_width=16, 双倍 stride)写入 8bit buffer, 越界/错位。 现在按目标 buffer 的实际格式分流: - P010/P016 目标: 维持 out_p010=1(硬件 fmt_p010_support=1); - 8bit 目标(NV12): 走 PPU 硬件降位输出 "
+ },
+ {
+  "id": "FIX-32cc9a7f",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_video_dec.c",
+  "line": 270,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": H264/HEVC/VP9 的 PPU 输出 Y stride 之前按 DEC_ALIGN_64B 算(例: 1080 宽 -> 1088), 但 video surface 的 pitch 现在按 128B 对齐(1080 -> 1152, JPEG 补零修复引入), 于是每行少写 64B, 逐行累积成截图里那种密集水平错位条纹。C stride 一路已经用 surface 真实 pitch, JPEG 也走真实 pitch, 这里把 Y stride 同样对齐 到 s"
+ },
+ {
+  "id": "FIX-69e330e5",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207/mwv207_video_dec_reg.c",
+  "line": 152,
+  "module": "umd/video-codec",
+  "category": "capability",
+  "text": ": 这里原本是一句无条件的 `return;`，把整段寄存器 dump 关掉了——于是 `mwv207_debug=video` 只会生成一个空的 `mwv207_video_reg.dump`，I-5（VP9 intra-only 官方向量解码不一致）没法 从寄存器层面取证。dump 只在 `MWV207_DEBUG_VIDEO` 时才有输出流 （`dump_reg_stream_print()` 自己判 NULL），代价是每帧多一圈 `get_dec_register()"
+ },
+ {
+  "id": "FIX-f2e6f706",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_buffer.c",
+  "line": 387,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": JPEG 硬解的列宽粒度是 128 像素。宽度不是 128 对齐的 JPEG 只要在码流里把每行补零 MCU 补到 ceil(w/128)*8 列（见 mwv207_dec_jpeg.c 的 jpeg_pad_ecs），解码器就能正确解出图像；但补出来 的那几列要求输出面的 stride >= ceil(w/128)*128，否则会越过行尾写到下一 行，第一行之后整体错行。所以视频缓冲一律按 128 对齐（多花的只是每行 最多 127 个像素的填充）。MWV207_VID"
+ },
+ {
+  "id": "FIX-1287a3b7",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c",
+  "line": 40,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 原表还声明过 PIPE_VIDEO_PROFILE_MPEG4_AVC_HIGH422 / HIGH444，现已收回（I-3）。依据： 1) 解码器寄存器表（mwv207_video_dec_8170table.h 共 1840 项）里没有 \"色度采样格式\" 选择字段，仅有 word7 bit30 的 JMDEC_BLACKWHITE_E 用于 chroma_format_idc==0（单色）；原厂闭源 VAAPI 驱动的寄存器 文档串亦写作 \"chroma format"
+ },
+ {
+  "id": "FIX-22d9f5f0",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c",
+  "line": 135,
+  "module": "umd/video-codec",
+  "category": "format",
+  "text": ": 10bit 视频面由 R16_UNORM / R16G16_UNORM 两个平面 组成(vl_video_buffer 的 P010/P016 模板)。只有在这两个采样格式 真的出现在 texture_infos 表里时才接受 10bit，避免再次“广播了 VA_RT_FORMAT_YUV420_10BPP 却建不出平面”的谎报。"
+ },
+ {
+  "id": "FIX-ab5d3783",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c",
+  "line": 150,
+  "module": "umd/video-codec",
+  "category": "capability",
+  "text": ": 原实现是两个独立 switch, 第二个按 profile 的 switch 无条件 ret = true, 把第一个按 format 的判定结果整体覆盖(OR 语义)。 后果: P010/P016/YV12/IYUV/UYVY/YUYV/BGRA 等一律被谎报支持—— VA 前端 config.c 据此广播 VA_RT_FORMAT_YUV420_10BPP, ffmpeg/mpv 为 10bit 流创建 P010 surface, 而纹理格式表(texture_inf"
+ },
+ {
+  "id": "FIX-b14c2739",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c",
+  "line": 470,
+  "module": "umd/video-codec",
+  "category": "codec",
+  "text": ": 三缓冲布局里跳过 buffer 0 是给 H.264/HEVC 用的 （buffer 0 是参数/长度头）。JPEG 的 VA 前端同样用 3 个缓冲提交， 但 buffer 0 是它合成的 JPEG 头（SOI + DQT + SOF + DHT + SOS）， 丢掉它之后熵数据既没有 SOS 也没有量化/Huffman 表，解码必然失败 （实测 ffmpeg -hwaccel vaapi 解 1080p JPEG 报 \"no SOS marker\"）。 用 SOI 标"
+ },
+ {
+  "id": "FIX-9b55b132",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c",
+  "line": 680,
+  "module": "umd/video-codec",
+  "category": "capability",
+  "text": ": I-3 —— 硬件解码器只有 4:0:0 / 4:2:0 两种色度采样 （寄存器表无采样格式选择字段，见 mwv207_video_codec.c 里 mwv207_profile_supported 上方注释）。VAAPI 侧已收回 422/444 声明， 正常客户端不会走到这里；万一有客户端绕过能力表硬塞 4:2:2/4:4:4 码流，这里显式拒绝并清掉本帧流数据，避免把错色度的画面当成功 解出来（end_frame 返回 void，无法向上报错）。"
+ },
+ {
+  "id": "FIX-52ea887f",
+  "path": "src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c",
+  "line": 704,
+  "module": "umd/video-codec",
+  "category": "hang",
+  "text": ": I-4 —— 高位深（High10）H.264 同样跳过：按当前寄存器 配置提交会让 DEC 管线挂死（实测一个 10 帧样片触发 6 次 TDR， `job from 'av:h264:df0' to 'mwv207_dec0', timed out!`，输出面全 0）。 Hantro 系的 10bit H.264 需要 high10p 位流预转换，本驱动未实现， 能力表里也已收回 High10 声明。客户端若绕过能力表硬塞 10bit 码流， 这里直接拒绝，不把 DE"
+ },
+ {
+  "id": "FIX-8ca4a5be",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm.h",
+  "line": 182,
+  "module": "umd/winsys",
+  "category": "memory",
+  "text": ": 由寄存器 0x9b0190 解出的显存总量, 单位 MB。 供 UMD 的 PIPE_CAP_VIDEO_MEMORY 上报, 取代 UMD 侧写死的 2048。"
+ },
+ {
+  "id": "FIX-a0a41efb",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 189,
+  "module": "umd/winsys",
+  "category": "memory",
+  "text": ": GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r"
+ },
+ {
+  "id": "FIX-da2063bc",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 297,
+  "module": "umd/winsys",
+  "category": "memory",
+  "text": ": W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。"
+ },
+ {
+  "id": "FIX-17548272",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 314,
+  "module": "umd/winsys",
+  "category": "memory",
+  "text": ": O2 —— 返回值语义必须与上面的缓存分支一致。 全函数以 bo->logical（= ptr + bo->offset）作为\"该 BO 的 CPU 地址\"的 唯一语义, 而这里却返回未加偏移的 ptr。一旦 slab 子分配被启用 (bo->offset != 0), 同一 BO 首次映射与后续命中缓存会返回两个不同地址, 调用方按 bo->offset 之外的口径写入就会写到相邻 BO 上。 当前 MWV207_FLAG_SUBALLOC 从未写入 pipe_reso"
+ },
+ {
+  "id": "FIX-808ab4a0",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 411,
+  "module": "umd/winsys",
+  "category": "memory",
+  "text": ": W6 —— CALLOC 之后必须判空再解引用。 原代码直接 pb_cache_init_entry(&bo->u.real.cache_entry, ...)， 分配失败时立刻写空指针；而本函数（外部 handle 导入路径）的其它 出错分支都是 goto unlock 返回 bo（此时 bo 为 NULL），调用方已有 NULL 处理，所以这里同样走 unlock 即可。"
+ },
+ {
+  "id": "FIX-90cd05c8",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c",
+  "line": 127,
+  "module": "umd/winsys",
+  "category": "quirk",
+  "text": ": W12 —— 四处分配都要判空，并把原来的 assert(cmd->buf) 换成显式错误返回。release 构建会定义 NDEBUG， assert 被整个编译掉，届时分配失败会一路带到 GPU 提交阶段才炸， 现场完全看不出是内存不足。调用方（mwv207_create_cmd）已 assert 返回值非空，故这里返回 NULL 即可。"
+ },
+ {
+  "id": "FIX-b5e601ac",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c",
+  "line": 287,
+  "module": "umd/winsys",
+  "category": "sync",
+  "text": ": O3 —— 每个 0x100 字节槽里只有前 src_dat->size 字节 是有效数据（sizeof(struct mwv207_texture_config) = 156 = 0x9C）， 而 dest_dat->size 恒按 0x100 步进，于是每槽尾部约 100 字节保持 未初始化；KMD 会把整个 dat BO 逐字节拷进内核并交给硬件 （mwv207_submit.c 的 copy_from_user 路径），造成 GPU 可见的 未初始化堆内容。先把整"
+ },
+ {
+  "id": "FIX-f9f0fd4a",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c",
+  "line": 448,
+  "module": "umd/winsys",
+  "category": "hang",
+  "text": ": O4 —— 原来的 -EBUSY 重试是没有上限的 busy-loop， 内核一旦因为队列满而长期返回 -EBUSY（例如上一个 job 卡住），这里就 永远转下去，用户态表现为 firefox/游戏直接冻住且无法 Ctrl-C。 另外每次重试都会让 KMD 重新走一遍 submit 路径；如果内核已经 fd_install 过 fence_fd 才失败，重试会把它覆盖掉 → fd 泄漏。 改成有上限（约 2 秒）并直接放弃，同时把错误上报给调用方。"
+ },
+ {
+  "id": "FIX-17f172fd",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c",
+  "line": 463,
+  "module": "umd/winsys",
+  "category": "sync",
+  "text": ": O5 —— 失败时让 *out_fence_fd 保持 -1（见 O4 修复： 只有 !err 才写它），调用方 fence_create(-1) 会拿到一个\"永远就绪\"的 fence，应用据此跳过等待，等于把失败伪装成完成。现在调用方 (video_cs.c) 已改为对 fd<0 不创建 fence。"
+ },
+ {
+  "id": "FIX-8e5c8ed7",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_winsys.c",
+  "line": 140,
+  "module": "umd/winsys",
+  "category": "submit",
+  "text": ": 恢复 GBM/Wayland 平台。 我们这 6 个私有 ioctl（0x0..0x5 号 drmCommand）在 KMD 里声明成 DRM_AUTH | DRM_RENDER_ALLOW（src/kernel-6.6/mwv207_drv.c）， drm_ioctl_permit() 只放行\"已认证的 card 客户端或 render 客户端\"。 X11/EGL 桌面走 DRI3 拿到的是 renderD128，天然放行； 而 GBM 平台（egl_dri2 的 pl"
+ },
+ {
+  "id": "FIX-da6e66d7",
+  "path": "tools/build-umd.sh",
+  "line": 30,
+  "module": "tools/build-umd.sh",
+  "category": "other",
+  "text": "' \"$dst\"; then"
+ },
+ {
+  "id": "FIX-f1b0ef96",
+  "path": "tools/build-umd.sh",
+  "line": 51,
+  "module": "tools/build-umd.sh",
+  "category": "other",
+  "text": "' \"$MESA/src/gallium/drivers/mwv207\" 2>/dev/null | wc -l)"
+ },
+ {
+  "id": "FIX-c5b43d30",
+  "path": "tools/build-umd.sh",
+  "line": 52,
+  "module": "tools/build-umd.sh",
+  "category": "other",
+  "text": "标记，源码可能不是我们的\""
+ },
+ {
+  "id": "FIX-8db5c3a8",
+  "path": "tools/fix-ledger.py",
+  "line": 124,
+  "module": "tools/fix-ledger.py",
+  "category": "other",
+  "text": "` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。\","
+ }
+]
