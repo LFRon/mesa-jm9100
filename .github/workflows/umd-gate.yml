@@ -1,0 +1,58 @@
+# UMD/KMD gate —— 自托管 runner（需要 ref/oh-mesa 源码树 + X 会话）
+#
+# 为什么自托管：驱动要真的用 GPU 跑能力回归，公共 runner 既没有卡也没有
+# 已初始化的 Mesa 构建树。runner 上要求：仓库 clone 在固定路径、`ref/oh-mesa`
+# 已就位、有可用 DISPLAY（:0）与 /tmp/xa_lightdm cookie。
+name: umd-gate
+
+on:
+  push:
+    branches: [main, mesa-fork]
+    paths:
+      - 'src/mwv207-umd/**'
+      - 'src/kernel-6.6/**'
+      - 'src/xddx-mwv207/**'
+      - 'tests/hwcap/**'
+      - 'tools/**'
+      - '.github/workflows/umd-gate.yml'
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  gate:
+    runs-on: self-hosted
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 环境自检
+        run: |
+          echo "workdir=$(pwd)"
+          test -f ref/oh-mesa/User_source_code/mesa-24.1.2/meson.build \
+            || { echo "::error::缺 ref/oh-mesa 源码树（自托管环境未就位）"; exit 1; }
+
+      - name: 静态门槛（台账 + 接线）
+        run: bash tools/gate-umd.sh --no-build --no-cap
+
+      - name: 构建 + 能力回归
+        env:
+          DISPLAY: ':0'
+          XAUTHORITY: /tmp/xa_lightdm
+        run: bash tools/gate-umd.sh
+
+      - name: 归档能力矩阵
+        if: always()
+        run: |
+          mkdir -p reports/gate
+          env LD_LIBRARY_PATH=/tmp/mwv207-sim LIBGL_DRIVERS_PATH=/tmp/mwv207-sim \
+              MESA_LOADER_DRIVER_OVERRIDE=mwv207 stdbuf -oL \
+              tests/hwcap/hwcap limits > reports/gate/hwcap-limits.txt 2>&1 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: umd-gate-${{ github.sha }}
+          path: reports/gate/
+          if-no-files-found: ignore
