@@ -120,7 +120,10 @@ case "$cmd" in
                   libGLESv2_mwv207.so.2:libGLESv2_mwv207.so.2.0.0 libGLESv1_CM_mwv207.so.1:libGLESv1_CM_mwv207.so.1.1.0 \
                   libglapi_mwv207.so.0:libglapi_mwv207.so.0.0.0 libvdpau_mwv207.so.1:libvdpau_mwv207.so.1.0.0 \
                   libmwv207OpenCL.so.1:libmwv207OpenCL.so.1.0.0 \
-                  mwv207_dri.so:libmwv207_dri.so libmwv207_drv_video.so:libmwv207_drv_video.so; do
+                  mwv207_dri.so:libmwv207_dri.so; do
+         # 目标名与链接名相同时不能建链（会变成自指死循环，strings 直接报
+         # "符号连接的层数过多"，进而让后面的版本戳自检静默退出）
+         [ "${pair%%:*}" = "${pair#*:}" ] && continue
          ln -sfn "${pair#*:}" "$SIM/${pair%%:*}"
       done
       for pair in libGL.so.1:libGL_mwv207.so.1.2.0 libGL.so:libGL_mwv207.so.1.2.0 \
@@ -129,7 +132,7 @@ case "$cmd" in
          ln -sfn "${pair#*:}" "$SIM/${pair%%:*}"
       done
       # 版本戳自检：目录里出现多于一个 24.1.2 (git-xxxx) 就是装配错了
-      stamps=$(strings "$SIM"/*.so* 2>/dev/null | grep -oE '24\.1\.2 \(git-[0-9a-f]+\)' | sort -u)
+      stamps=$(strings "$SIM"/*.so* 2>/dev/null | grep -oE '24\.1\.2 \(git-[0-9a-f]+\)' | sort -u || true)
       n=$(printf '%s\n' "$stamps" | grep -c . || true)
       [ "$n" -eq 1 ] || die "模拟目录里版本戳不一致（$n 种）: $stamps"
       info "模拟目录: $SIM  版本戳: $stamps"
