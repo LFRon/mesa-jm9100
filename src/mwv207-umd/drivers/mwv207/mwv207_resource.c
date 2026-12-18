@@ -787,7 +787,12 @@ mwv207_transfer_map(struct pipe_context *pctx,
          }
 
          if (!trans->staging_res)
-            return NULL;
+            /* FIX(jm9100-oss): 这里原来裸 return NULL —— trans 已 slab_alloc、
+             * 且已 pipe_resource_reference(&trans->base.resource, pres)（673-677 行），
+             * 直接返回会泄漏 transfer 结构与对 pres 的强引用，那张纹理的显存因此
+             * 永远回收不了。VRAM 耗尽时这条分支每次失败漏一次，越漏越紧 -->
+             * 必须走统一清理。 */
+            return mwv207_transfer_map_fail(ctx, trans);
 
          struct mwv207_resource *staging_res = mwv207_resource(trans->staging_res);
 

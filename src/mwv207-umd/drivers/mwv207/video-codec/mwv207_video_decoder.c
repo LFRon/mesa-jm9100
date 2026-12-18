@@ -401,6 +401,15 @@ mwv207_video_decoder_destroy(struct pipe_video_codec *decoder)
       }
    }
 
+   /* FIX(jm9100-oss): streams[] 是 create_decoder 里按 width*height*3 逐个
+    * MALLOC 出来的主机内存（4 份，1080p 约 24.9 MB、2160p 约 99.5 MB），
+    * 原来只 free(dec) 从不释放它们 —— 每建一次解码器（打开视频 / 换分辨率 /
+    * seek 重建）就漏一次，跑久了系统内存被吃光是 13:12 卡屏的放大器。 */
+   for (i = 0; i < (int)ARRAY_SIZE(dec->streams); ++i) {
+      free(dec->streams[i]);
+      dec->streams[i] = NULL;
+   }
+
    FREE(dec);
 }
 

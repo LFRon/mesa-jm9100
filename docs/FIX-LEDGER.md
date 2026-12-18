@@ -1,13 +1,13 @@
 # FIX 台账（我们带进 vendor 代码的改动登记）
 
-共 **127** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
+共 **130** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
 
 ## 按模块
 
 | 模块 | 处数 |
 |---|---:|
-| `umd/gallium` | 57 |
-| `umd/video-codec` | 24 |
+| `umd/gallium` | 59 |
+| `umd/video-codec` | 25 |
 | `kmd` | 17 |
 | `umd/nir` | 15 |
 | `umd/winsys` | 10 |
@@ -18,7 +18,7 @@
 
 | 类别 | 处数 |
 |---|---:|
-| memory | 32 |
+| memory | 35 |
 | other | 31 |
 | format | 19 |
 | hang | 13 |
@@ -89,7 +89,8 @@
 | `FIX-7efd4126` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:640` | memory | : bo_map 失败(NULL)时统一释放 transfer 并返回 NULL。 2026-12-18 13:12 的 Xorg SIGSEGV 就是因为这里没判空: VRAM/DMA 分配失败后 bo_map 返回 NULL, 代码继续做 (uint8_t *)NULL + offset, 随后 util_copy_box (u_surface.c:77) 解引用 -> 崩在 mwv207_dri.so 偏移 0x62c7e4。 干净地返回 NULL 时 Mesa 会走  |
 | `FIX-06f85c49` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:685` | memory | : P6 —— 缓冲区写入（glBufferSubData / 映射写）必须 等 GPU 吃完该 BO。WebRender 每帧往 UBO 里写大量"每 draw 的变换矩阵"， 如果上一批命令还在流水线里，CPU 的新写入会让在途 draw 用上新矩阵， 表现为某一批图元被缩放/平移到别处（Firefox 标签栏出现"微缩 chrome"）。 只在纯写时等待：读路径本身已有 valid_buffer_range 判断。 |
 | `FIX-0baf9406` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:690` | memory | : N19 —— PERSISTENT/UNSYNCHRONIZED 的写映射由调用者自己 负责顺序：Mesa 的常量/顶点上传用的是 1 MB 环形缓冲，每次 map 的区间都不同 （实测 box.x 每次递增 24 B），环形推进本身避免了与在途 GPU 读写冲突。 此前这里按 valid_buffer_range 相交就强制提交 + 无限等待，导致 client-array 形态每 draw 2 次 ioctl、26–44 µs/draw（VBO 形态只要 0.5 µs |
-| `FIX-113ea5f1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:1005` | memory | : 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18 |
+| `FIX-44db3330` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:790` | memory | : 这里原来裸 return NULL —— trans 已 slab_alloc、 且已 pipe_resource_reference(&trans->base.resource, pres)（673-677 行）， 直接返回会泄漏 transfer 结构与对 pres 的强引用，那张纹理的显存因此 永远回收不了。VRAM 耗尽时这条分支每次失败漏一次，越漏越紧 --> 必须走统一清理。 |
+| `FIX-113ea5f1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:1010` | memory | : 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18 |
 | `FIX-bbce32d1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:258` | memory | : 分配失败时 bo_map 可能返回 NULL, 直接解引用会崩。 |
 | `FIX-7e313b4a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:268` | memory | : 128 位纹理拆分用 16 字节向量读写。 原实现每个纹素做 4 次 u32 读 + 4 次 u32 写，而这三个 BO 都是 未缓存(WC)的显存映射 —— 逐标量访问在 ARM 上是 ~50MB/s 量级， 实测 1024x20 的一张 GPU cache 纹理要 11ms，火狐 14 秒里 split 2460 次共吃掉 5.4 秒 CPU。改用 uint4 载入 + 两个 uint2 写出， 每纹素访问次数由 8 降到 3，实测提速约 2.5 倍。 |
 | `FIX-347d7cf5` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:281` | memory | : 逐行用 cache 中转做大块顺序读写。 三个 BO 的都是未缓存(WC)显存映射：对 WC 内存做逐 8 字节散写 实测只有 ~100MB/s（1024x20 一张 6.7ms）。改成 1 次顺序读整行 -> 在普通内存里拆成 rg/ba 两行 -> 2 次顺序写整行 全部是满 cache line 的顺序访问。 |
@@ -107,6 +108,7 @@
 | `FIX-527080d3` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_shader.c:900` | other | : F.3.3 —— 每次编译前清零颜色输出个数。 |
 | `FIX-79c3a6ac` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_shader.c:985` | other | : 指纹要参与"缓存查找"，而不是查到了再原地重编译。 火狐每帧的采样器视图布局都在变（绑定的槽数 0..6 浮动），同一个 shader_state 会被轮流用于多种布局；若只比较 key 后再重编译，同一份 二进制就被反复推倒重来（实测 1874 次/13 秒）。让布局不同的二进制各自 成为 shader_list 里的独立条目后，热身完就只剩链表查找。 |
 | `FIX-d842bad4` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_shader.c:1013` | other | / |
+| `FIX-0b2d43af` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_surface.c:232` | memory | : 128bit 格式的 rg/ba 影子资源创建失败（VRAM 耗尽时） 原来直接 mwv207_resource(NULL) 再取 level_infos[] —— 野指针读，必崩。 这里清干净已建的那一份、放掉 surface 对纹理的引用后返回 NULL， 让调用者按 OOM 处理。 |
 | `FIX-e99c3e06` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:376` | memory | : 这块 BO 是该 context 的"着色器二进制 arena", 每个变体 占 code_size*4*2 字节, 而原来只按 code_size*4*16 申请(-> 实际只放得下 8 个变体)。双源混合把混合状态烘焙进着色器后变体数量 暴涨(火狐每个不同的 blend color/因子组合一个变体), 一页网页就能 撑爆 -> 下面那句 assert 触发 abort, 表现为"打开网页就崩溃"。 起步给 2 MB(约数百个变体), 并把越界改成警告而不是 abor |
 | `FIX-cbcc4107` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:442` | compiler | : 同一个 struct mwv207_shader 会被重编译多次 —— 采样器视图 / 帧缓冲变化命中新的 shader key 时，mwv207_set_current_shader() 会再调一次 mwv207_compile_shader()。而 infile/outfile/link 这三份"本次编译产物"挂在 shader 上（不在本次编译上下文 c 里），填充时用的是 sf->num_reg = MAX2(sf->num_reg, idx + 1) / sf- |
 | `FIX-b26e4dd4` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:465` | compiler | / |
@@ -143,9 +145,10 @@
 | `FIX-1287a3b7` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c:40` | format | : 原表还声明过 PIPE_VIDEO_PROFILE_MPEG4_AVC_HIGH422 / HIGH444，现已收回（I-3）。依据： 1) 解码器寄存器表（mwv207_video_dec_8170table.h 共 1840 项）里没有 "色度采样格式" 选择字段，仅有 word7 bit30 的 JMDEC_BLACKWHITE_E 用于 chroma_format_idc==0（单色）；原厂闭源 VAAPI 驱动的寄存器 文档串亦写作 "chroma format |
 | `FIX-22d9f5f0` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c:135` | format | : 10bit 视频面由 R16_UNORM / R16G16_UNORM 两个平面 组成(vl_video_buffer 的 P010/P016 模板)。只有在这两个采样格式 真的出现在 texture_infos 表里时才接受 10bit，避免再次“广播了 VA_RT_FORMAT_YUV420_10BPP 却建不出平面”的谎报。 |
 | `FIX-ab5d3783` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_codec.c:150` | capability | : 原实现是两个独立 switch, 第二个按 profile 的 switch 无条件 ret = true, 把第一个按 format 的判定结果整体覆盖(OR 语义)。 后果: P010/P016/YV12/IYUV/UYVY/YUYV/BGRA 等一律被谎报支持—— VA 前端 config.c 据此广播 VA_RT_FORMAT_YUV420_10BPP, ffmpeg/mpv 为 10bit 流创建 P010 surface, 而纹理格式表(texture_inf |
-| `FIX-b14c2739` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:470` | codec | : 三缓冲布局里跳过 buffer 0 是给 H.264/HEVC 用的 （buffer 0 是参数/长度头）。JPEG 的 VA 前端同样用 3 个缓冲提交， 但 buffer 0 是它合成的 JPEG 头（SOI + DQT + SOF + DHT + SOS）， 丢掉它之后熵数据既没有 SOS 也没有量化/Huffman 表，解码必然失败 （实测 ffmpeg -hwaccel vaapi 解 1080p JPEG 报 "no SOS marker"）。 用 SOI 标 |
-| `FIX-9b55b132` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:680` | capability | : I-3 —— 硬件解码器只有 4:0:0 / 4:2:0 两种色度采样 （寄存器表无采样格式选择字段，见 mwv207_video_codec.c 里 mwv207_profile_supported 上方注释）。VAAPI 侧已收回 422/444 声明， 正常客户端不会走到这里；万一有客户端绕过能力表硬塞 4:2:2/4:4:4 码流，这里显式拒绝并清掉本帧流数据，避免把错色度的画面当成功 解出来（end_frame 返回 void，无法向上报错）。 |
-| `FIX-52ea887f` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:704` | hang | : I-4 —— 高位深（High10）H.264 同样跳过：按当前寄存器 配置提交会让 DEC 管线挂死（实测一个 10 帧样片触发 6 次 TDR， `job from 'av:h264:df0' to 'mwv207_dec0', timed out!`，输出面全 0）。 Hantro 系的 10bit H.264 需要 high10p 位流预转换，本驱动未实现， 能力表里也已收回 High10 声明。客户端若绕过能力表硬塞 10bit 码流， 这里直接拒绝，不把 DE |
+| `FIX-cf8a1a48` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:404` | memory | : streams[] 是 create_decoder 里按 width*height*3 逐个 MALLOC 出来的主机内存（4 份，1080p 约 24.9 MB、2160p 约 99.5 MB）， 原来只 free(dec) 从不释放它们 —— 每建一次解码器（打开视频 / 换分辨率 / seek 重建）就漏一次，跑久了系统内存被吃光是 13:12 卡屏的放大器。 |
+| `FIX-b14c2739` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:479` | codec | : 三缓冲布局里跳过 buffer 0 是给 H.264/HEVC 用的 （buffer 0 是参数/长度头）。JPEG 的 VA 前端同样用 3 个缓冲提交， 但 buffer 0 是它合成的 JPEG 头（SOI + DQT + SOF + DHT + SOS）， 丢掉它之后熵数据既没有 SOS 也没有量化/Huffman 表，解码必然失败 （实测 ffmpeg -hwaccel vaapi 解 1080p JPEG 报 "no SOS marker"）。 用 SOI 标 |
+| `FIX-9b55b132` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:689` | capability | : I-3 —— 硬件解码器只有 4:0:0 / 4:2:0 两种色度采样 （寄存器表无采样格式选择字段，见 mwv207_video_codec.c 里 mwv207_profile_supported 上方注释）。VAAPI 侧已收回 422/444 声明， 正常客户端不会走到这里；万一有客户端绕过能力表硬塞 4:2:2/4:4:4 码流，这里显式拒绝并清掉本帧流数据，避免把错色度的画面当成功 解出来（end_frame 返回 void，无法向上报错）。 |
+| `FIX-52ea887f` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:713` | hang | : I-4 —— 高位深（High10）H.264 同样跳过：按当前寄存器 配置提交会让 DEC 管线挂死（实测一个 10 帧样片触发 6 次 TDR， `job from 'av:h264:df0' to 'mwv207_dec0', timed out!`，输出面全 0）。 Hantro 系的 10bit H.264 需要 high10p 位流预转换，本驱动未实现， 能力表里也已收回 High10 声明。客户端若绕过能力表硬塞 10bit 码流， 这里直接拒绝，不把 DE |
 | `FIX-8ca4a5be` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm.h:182` | memory | : 由寄存器 0x9b0190 解出的显存总量, 单位 MB。 供 UMD 的 PIPE_CAP_VIDEO_MEMORY 上报, 取代 UMD 侧写死的 2048。 |
 | `FIX-a0a41efb` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:189` | memory | : GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r |
 | `FIX-da2063bc` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:297` | memory | : W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。 |

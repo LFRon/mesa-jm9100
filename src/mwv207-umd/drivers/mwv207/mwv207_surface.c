@@ -229,6 +229,24 @@ mwv207_create_surface(struct pipe_context *pctx,
          res->ba = pctx->screen->resource_create(pctx->screen, &templ);
       }
 
+      /* FIX(jm9100-oss): 128bit 格式的 rg/ba 影子资源创建失败（VRAM 耗尽时）
+       * 原来直接 mwv207_resource(NULL) 再取 level_infos[] —— 野指针读，必崩。
+       * 这里清干净已建的那一份、放掉 surface 对纹理的引用后返回 NULL，
+       * 让调用者按 OOM 处理。 */
+      if (!res->rg || !res->ba) {
+         if (res->rg) {
+            pctx->screen->resource_destroy(pctx->screen, res->rg);
+            res->rg = NULL;
+         }
+         if (res->ba) {
+            pctx->screen->resource_destroy(pctx->screen, res->ba);
+            res->ba = NULL;
+         }
+         pipe_resource_reference(&surface->base.texture, NULL);
+         FREE(surface);
+         return NULL;
+      }
+
       res = mwv207_resource(res->rg);
       surface->pixel_128bit = true;
    } else
