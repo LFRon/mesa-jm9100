@@ -48,3 +48,34 @@ GTT 仍以 ~35MB/s 增长到 1.8GB 硬上限（与 uploader 尺寸 1/4/8MB 无�
    `cso_context` 的 vertex buffer 生命周期做断点核对。
 
 复测脚本：`/tmp/gt3.sh`（120s 采样 VRAM/GTT + 进程存活 + crash 计数）。
+
+## 追查记录（第二轮，2026-12-18 18:35–18:50）
+
+### 重要更正：水位门槛是"自伤"，已彻底关闭（commit 25a91d6）
+`/proc/zoneinfo`：本机 **ZONE_DMA free=0、ZONE_DMA32 free=0**（内存全在 Normal 区），
+low watermark DMA=1571 页。所以 `mwv207_dma_pages_short()` 任何
+`free < need + margin` / `free < margin` 形式都恒真 ⇒ **TT 分配永久失败**：
+实测每秒数千次 `mwv207: failed to create bo, size: 0x100000, domain: 0x1`，
+`mem_info_gtt_used` 恒 0，游戏完全不渲染(GTT 曲线 0 不是"没泄漏"，是"没分配")。
+→ 该函数改为 `return false`（仅保留诊断），防自旋真正靠 `mwv207_ttm.c:220`
+`ctx->gfp_retry_mayfail = true`。**已 stage，需重启生效**。
+前一版"GTT 35MB/s 涨到 1.8GB"是在这个门槛尚未杀死分配时的测量，仍有效但需重测。
+
+### 泄漏对象已锁定：1MB 上传环缓冲（u_upload）
+`MWV207_BO_TRACE=1` 跑 25s 的统计：
+- `[RESCALL]` 84512 次，**全部**是 `size=1048576 usage=0x3(STREAM) bind=0x70 flags=0x10`，
+  caller_off 唯一值 -790376（调用点唯一）。bind=0x70=VERTEX|INDEX|CONSTANT、
+  flags=0x10=SINGLE_THREAD_USE ⇒ 就是 `u_upload_create_default()` 的环缓冲
+  （`mwv207_context.c:76`）。
+- 同窗口 `[BOTRACE] gem`=145、`destroy`=9、`close`=9 ⇒ 建 84512 次、销毁 ~0
+  （实际只有落到 gem_create 的 ~1% 是新建 GEM，其余被 pb_cache/slab 吸收）。
+- 结论：环缓冲引用（pipe_resource refcount）在命令流/transfer 侧有 ~1% 未释放，
+  折算 ~35MB/s 线性涨。
+
+### 下一步（重启后按序做）
+1. `sudo reboot` → 确认 `cat /sys/module/mwv207/srcversion` 与 staged .ko 一致；
+2. 先跑 `/tmp/gt3.sh` 确认 GTT 能正常增长且游戏渲染（证明门槛已解除）；
+3. 再跑 `MWV207_BO_TRACE=1` 版 `/tmp/gt4.sh`，用 `[BOTRACE] gem/destroy` 计数
+   定位未释放引用来自 CS(`mwv207_drm_cs.c` add_bo/destroy) 还是 transfer
+   (`mwv207_transfer_map` 的 staging)——嫌疑：驱动从不调用 `u_upload_unmap()`
+   （Mesa 24.1.2 `u_upload_mgr.h:91` 仍有该 API），以及 CS 侧 ref 配对。
