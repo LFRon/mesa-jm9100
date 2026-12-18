@@ -18,10 +18,10 @@
 
 | 类别 | 处数 |
 |---|---:|
-| memory | 41 |
+| memory | 40 |
 | other | 31 |
 | format | 19 |
-| hang | 16 |
+| hang | 17 |
 | capability | 8 |
 | compiler | 8 |
 | sync | 7 |
@@ -50,7 +50,7 @@
 | `FIX-2bfa3595` | kmd | `src/kernel-6.6/mwv207_pipe_dec.c:196` | sync | : 厂商 KMD 的 DecFlushRegs 在写 DEC_E(0x004) 之前读一次 iatubar 的 JMD_REG_TEST(0x9B0160)，那是 PCIe posted-write 的刷新屏障 —— 读另一个 BAR 才会把挂在总线上的写事务真正推下去。 只读本窗口的 0x4（mmio bar）不等价： 同一个 BAR 的读不保证冲刷前序写。 缺这个屏障时 CLK_GATE(0x008) 可能还在 总线上，芯片在时钟未开时就收到 DEC_E， JPEG 首帧 |
 | `FIX-c48cc18f` | kmd | `src/kernel-6.6/mwv207_pipe_dma.c:675` | format | : 对齐粒度做成可调，便于 A/B。 lite 机型原为 32（burst=5），但该机 PCIe 为 Gen3 x8(7.88GB/s)， 实测 DMA 仅 2.7GB/s，离链路很远，对齐/burst 可能是限制因素。 |
 | `FIX-f5866040` | kmd | `src/kernel-6.6/mwv207_submit.c:26` | memory | : 提交期允许 CPU 可访问 BO 落 VRAM 的水位(% of VRAM)。 超过该水位后退回 GTT, 避免上传块把 VRAM 吃满后触发 fault/SIGBUS 死亡螺旋。 0 = 全部走 GTT(最省 VRAM, 顶点读带宽最低)。 |
-| `FIX-13302510` | kmd | `src/kernel-6.6/mwv207_submit.c:581` | memory | : 显存放大根因修复。 原实现把每个非 DMA job 的 BO 一律 placement 到 0x2(=TTM_PL_VRAM)。但 CPU 可访问的上传块 (顶点/索引/常量, CPU_ACCESS 即 flags bit0) 在创建时 是按 GTT 申请的, 提交时被强迁 VRAM 后: 1) 每帧几十个 1MB 上传块把 2GB VRAM 以 ~45MB/s 吃满; 2) VRAM 满后 fault 兜底又失败 -> SIGBUS -> 客户端与 Xorg 一起被带走 |
+| `FIX-1e227c56` | kmd | `src/kernel-6.6/mwv207_submit.c:569` | hang | : 保持厂商语义 —— 非 DMA job 的 BO 一律放 VRAM (3D 引擎只能寻址 VRAM, 放 GTT 会让 job 超时挂住桌面, 实测 mihomo-party 每秒一条 "job ... timed out")。 之前那版按水位把 CPU 可访问 BO 改投 GTT 的补丁已删除: ① 它把 pages 和 bytes 混着比(ttm_resource_manager_usage 返回 字节, vram->size 是页), 条件恒真, 等于把所有 CPU |
 | `FIX-e3c532ac` | kmd | `src/kernel-6.6/mwv207_ttm.c:157` | hang | : 低 4GB(DMA)页余量探测。 本机 GPU 只有 32 位 PTE、无 IOMMU，GTT/TT 的页只能取自 ZONE_DMA (DMA32 zone managed=0)。该池见底时 TTM 的 dma_alloc_attrs() 会在 __dma_direct_alloc_pages -> shrink_many 里做 direct reclaim 自旋数十秒， 表现为 Xorg / io.flutter.rast 卡在 ioctl 不返回、整屏冻结 (2026 |
 | `FIX-8b84ecc2` | kmd | `src/kernel-6.6/mwv207_ttm.c:167` | hang | : 现场开关。默认 1=启用自旋闸门; 0 可整体回退到旧行为, 便于 A/B 定位"打开游戏后卡屏"是否与闸门相关: sudo sh -c 'echo 0 > /sys/module/mwv207/parameters/dma_gate' |
 | `FIX-57df140e` | kmd | `src/kernel-6.6/mwv207_ttm.c:194` | hang | : 这道"水位门槛"必须整个关掉。实测本机 ZONE_DMA 与 ZONE_DMA32 的 NR_FREE_PAGES 常年为 0(内存全在 Normal 区), 于是任何 "free < need+margin" / "free < margin" 形式的判断都会把 TT 分配永久 判死: 每秒数千次 "failed to create bo, size: 0x100000, domain: 0x1", mem_info_gtt_used 恒为 0, 游戏完全跑不动。 防止 |

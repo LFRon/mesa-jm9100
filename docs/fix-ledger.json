@@ -136,12 +136,12 @@
   "text": ": 提交期允许 CPU 可访问 BO 落 VRAM 的水位(% of VRAM)。 超过该水位后退回 GTT, 避免上传块把 VRAM 吃满后触发 fault/SIGBUS 死亡螺旋。 0 = 全部走 GTT(最省 VRAM, 顶点读带宽最低)。"
  },
  {
-  "id": "FIX-13302510",
+  "id": "FIX-1e227c56",
   "path": "src/kernel-6.6/mwv207_submit.c",
-  "line": 581,
+  "line": 569,
   "module": "kmd",
-  "category": "memory",
-  "text": ": 显存放大根因修复。 原实现把每个非 DMA job 的 BO 一律 placement 到 0x2(=TTM_PL_VRAM)。但 CPU 可访问的上传块 (顶点/索引/常量, CPU_ACCESS 即 flags bit0) 在创建时 是按 GTT 申请的, 提交时被强迁 VRAM 后: 1) 每帧几十个 1MB 上传块把 2GB VRAM 以 ~45MB/s 吃满; 2) VRAM 满后 fault 兜底又失败 -> SIGBUS -> 客户端与 Xorg 一起被带走"
+  "category": "hang",
+  "text": ": 保持厂商语义 —— 非 DMA job 的 BO 一律放 VRAM (3D 引擎只能寻址 VRAM, 放 GTT 会让 job 超时挂住桌面, 实测 mihomo-party 每秒一条 \"job ... timed out\")。 之前那版按水位把 CPU 可访问 BO 改投 GTT 的补丁已删除: ① 它把 pages 和 bytes 混着比(ttm_resource_manager_usage 返回 字节, vram->size 是页), 条件恒真, 等于把所有 CPU"
  },
  {
   "id": "FIX-e3c532ac",
