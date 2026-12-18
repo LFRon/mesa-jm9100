@@ -349,6 +349,65 @@ mwv207_record_uniform(struct mwv207_compile *c)
    nir_trivialize_registers(shader);
 }
 
+/* FIX(jm9100-oss): 着色器二进制 arena 的容量管理。
+ *
+ * 旧实现只在首次分配时申请 max(code_size*4*16, 2MB)，之后每个新变体都直接
+ * 往 state->bo_offset 处 memcpy，而"是否越界"的判断写在 memcpy 之后(只打一次
+ * 警告)。变体数一旦超过容量，下一次 memcpy 就写到 BO 映射之外，ARM 上访问
+ * 无背页的显存映射即 SIGBUS —— 实测 Xorg(glamor) 链接着色器时整个 X server
+ * abort，桌面会话一起重启。
+ *
+ * 现在写入前先预留空间: 不够就按 2 倍扩容并把旧内容拷回来；显存紧张时退到
+ * GTT；都失败则跳过本次写入(该变体不会被执行，但进程不会崩)。
+ */
+static bool
+mwv207_shader_arena_reserve(struct mwv207_context *ctx,
+                            struct mwv207_shader_state *state,
+                            uint32_t offset, uint32_t bytes)
+{
+   struct mwv207_winsys *ws = ctx->ws;
+   size_t need = (size_t)offset + (size_t)bytes;
+   size_t size;
+   struct mwv207_bo *nbo;
+   static bool warned;
+
+   size = state->bo ? (size_t)state->bo->base.base.size : 0;
+   if (size >= need)
+      return true;
+
+   if (size == 0)
+      size = 0x200000;
+   while (size < need)
+      size *= 2;
+
+   nbo = ws->bo_create(ws, size, MWV207_DOMAIN_VRAM, MWV207_FLAG_CPU_ACCESS);
+   if (!nbo)
+      nbo = ws->bo_create(ws, size, MWV207_DOMAIN_GTT, MWV207_FLAG_CPU_ACCESS);
+   if (!nbo) {
+      if (!warned) {
+         warned = true;
+         fprintf(stderr,
+                 "[mwv207] 着色器 arena 扩容失败(size=%zu)，跳过本次代码写入\n",
+                 size);
+      }
+      return false;
+   }
+
+   if (state->bo) {
+      void *src = ws->bo_map(ws, state->bo);
+      void *dst = ws->bo_map(ws, nbo);
+      size_t old_size = (size_t)state->bo->base.base.size;
+
+      if (src && dst)
+         memcpy(dst, src, old_size < size ? old_size : size);
+      ws->bo_unmap(ws, nbo);
+      ws->bo_unmap(ws, state->bo);
+      ws->bo_reference(ws, &state->bo, NULL);
+   }
+   state->bo = nbo;
+   return true;
+}
+
 static void
 mwv207_record_code(struct mwv207_context *ctx,
                    struct mwv207_compile *c,
@@ -371,51 +430,33 @@ mwv207_record_code(struct mwv207_context *ctx,
    shader->code_size = c->inst_ptr * 4;
 
    if (!offline) {
-      if (state->bo == NULL) {
-
-         /* FIX(jm9100-oss): 这块 BO 是该 context 的"着色器二进制 arena", 每个变体
-          * 占 code_size*4*2 字节, 而原来只按 code_size*4*16 申请(->
-          * 实际只放得下 8 个变体)。双源混合把混合状态烘焙进着色器后变体数量
-          * 暴涨(火狐每个不同的 blend color/因子组合一个变体), 一页网页就能
-          * 撑爆 -> 下面那句 assert 触发 abort, 表现为"打开网页就崩溃"。
-          * 起步给 2 MB(约数百个变体), 并把越界改成警告而不是 abort。 */
-         uint32_t bo_size = shader->code_size * sizeof(uint32_t) * 16;
-
-         if (bo_size < 0x200000)
-            bo_size = 0x200000;
-
-         state->bo = ctx->ws->bo_create(ctx->ws, bo_size,
-            MWV207_DOMAIN_VRAM, MWV207_FLAG_CPU_ACCESS);
-         state->bo_offset = 0;
-      }
+      uint32_t bytes = state->current->code_size * sizeof(uint32_t);
+      bool ok;
 
       if (shader->code) {
          ctx->base.flush(&ctx->base, NULL, 0);
-         ctx->ws->bo_wait(ctx->ws, state->bo, OS_TIMEOUT_INFINITE);
-
+         if (state->bo)
+            ctx->ws->bo_wait(ctx->ws, state->bo, OS_TIMEOUT_INFINITE);
          FREE(shader->code);
-         char *dst = (char *)ctx->ws->bo_map(ctx->ws, state->bo);
-         dst += shader->bo_offset;
-         memcpy(dst, code, state->current->code_size * sizeof(uint32_t));
-         ctx->ws->bo_unmap(ctx->ws, state->bo);
+         ok = mwv207_shader_arena_reserve(ctx, state, shader->bo_offset, bytes);
+         if (ok) {
+            char *dst = (char *)ctx->ws->bo_map(ctx->ws, state->bo);
+            if (dst) {
+               memcpy(dst + shader->bo_offset, code, bytes);
+               ctx->ws->bo_unmap(ctx->ws, state->bo);
+            }
+         }
       } else {
          shader->bo_offset = state->bo_offset;
-         char *dst = (char *)ctx->ws->bo_map(ctx->ws, state->bo);
-         dst += state->bo_offset;
-         memcpy(dst, code, state->current->code_size * sizeof(uint32_t));
-         ctx->ws->bo_unmap(ctx->ws, state->bo);
-
-         state->bo_offset += (state->current->code_size * sizeof(uint32_t) * 2);
-      }
-
-      if (unlikely(state->bo_offset >= state->bo->base.base.size)) {
-         static bool warned;
-         if (!warned) {
-            warned = true;
-            fprintf(stderr, "[mwv207] 着色器 arena 溢出: offset=%u size=%zu"
-                    " (变体过多, 该变体的 GPU 代码未写入)\n",
-                    state->bo_offset, (size_t)state->bo->base.base.size);
+         ok = mwv207_shader_arena_reserve(ctx, state, state->bo_offset, bytes);
+         if (ok) {
+            char *dst = (char *)ctx->ws->bo_map(ctx->ws, state->bo);
+            if (dst) {
+               memcpy(dst + state->bo_offset, code, bytes);
+               ctx->ws->bo_unmap(ctx->ws, state->bo);
+            }
          }
+         state->bo_offset += bytes * 2;
       }
    }
 

@@ -608,17 +608,17 @@
   "text": ": 128bit 格式的 rg/ba 影子资源创建失败（VRAM 耗尽时） 原来直接 mwv207_resource(NULL) 再取 level_infos[] —— 野指针读，必崩。 这里清干净已建的那一份、放掉 surface 对纹理的引用后返回 NULL， 让调用者按 OOM 处理。"
  },
  {
-  "id": "FIX-e99c3e06",
+  "id": "FIX-e3ac5b53",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 376,
+  "line": 352,
   "module": "umd/nir",
   "category": "memory",
-  "text": ": 这块 BO 是该 context 的\"着色器二进制 arena\", 每个变体 占 code_size*4*2 字节, 而原来只按 code_size*4*16 申请(-> 实际只放得下 8 个变体)。双源混合把混合状态烘焙进着色器后变体数量 暴涨(火狐每个不同的 blend color/因子组合一个变体), 一页网页就能 撑爆 -> 下面那句 assert 触发 abort, 表现为\"打开网页就崩溃\"。 起步给 2 MB(约数百个变体), 并把越界改成警告而不是 abor"
+  "text": ": 着色器二进制 arena 的容量管理。 旧实现只在首次分配时申请 max(code_size*4*16, 2MB)，之后每个新变体都直接 往 state->bo_offset 处 memcpy，而\"是否越界\"的判断写在 memcpy 之后(只打一次 警告)。变体数一旦超过容量，下一次 memcpy 就写到 BO 映射之外，ARM 上访问 无背页的显存映射即 SIGBUS —— 实测 Xorg(glamor) 链接着色器时整个 X server abort，桌面会话一起重启"
  },
  {
   "id": "FIX-cbcc4107",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 442,
+  "line": 483,
   "module": "umd/nir",
   "category": "compiler",
   "text": ": 同一个 struct mwv207_shader 会被重编译多次 —— 采样器视图 / 帧缓冲变化命中新的 shader key 时，mwv207_set_current_shader() 会再调一次 mwv207_compile_shader()。而 infile/outfile/link 这三份\"本次编译产物\"挂在 shader 上（不在本次编译上下文 c 里），填充时用的是 sf->num_reg = MAX2(sf->num_reg, idx + 1) / sf-"
@@ -626,7 +626,7 @@
  {
   "id": "FIX-b26e4dd4",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 465,
+  "line": 506,
   "module": "umd/nir",
   "category": "compiler",
   "text": "/"
@@ -634,7 +634,7 @@
  {
   "id": "FIX-01da785c",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 713,
+  "line": 754,
   "module": "umd/nir",
   "category": "compiler",
   "text": ": 本函数是完整的 varying 匹配/链接过程, 走到这里即链接成功。 原来恒 return false, 而所有调用者 (mwv207_shader.c:322/450/579) 都不检查 返回值, 一旦未来有人检查就会把成功当失败。语义化返回 true。"
