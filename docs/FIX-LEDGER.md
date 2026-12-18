@@ -1,16 +1,16 @@
 # FIX 台账（我们带进 vendor 代码的改动登记）
 
-共 **140** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
+共 **143** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
 
 ## 按模块
 
 | 模块 | 处数 |
 |---|---:|
-| `umd/gallium` | 60 |
+| `umd/gallium` | 61 |
 | `umd/video-codec` | 25 |
 | `kmd` | 24 |
 | `umd/nir` | 16 |
-| `umd/winsys` | 11 |
+| `umd/winsys` | 13 |
 | `tools/build-umd.sh` | 3 |
 | `tools/fix-ledger.py` | 1 |
 
@@ -18,10 +18,10 @@
 
 | 类别 | 处数 |
 |---|---:|
-| memory | 40 |
+| memory | 41 |
 | other | 31 |
+| hang | 19 |
 | format | 19 |
-| hang | 17 |
 | capability | 8 |
 | compiler | 8 |
 | sync | 7 |
@@ -117,6 +117,7 @@
 | `FIX-79c3a6ac` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_shader.c:985` | other | : 指纹要参与"缓存查找"，而不是查到了再原地重编译。 火狐每帧的采样器视图布局都在变（绑定的槽数 0..6 浮动），同一个 shader_state 会被轮流用于多种布局；若只比较 key 后再重编译，同一份 二进制就被反复推倒重来（实测 1874 次/13 秒）。让布局不同的二进制各自 成为 shader_list 里的独立条目后，热身完就只剩链表查找。 |
 | `FIX-d842bad4` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_shader.c:1013` | other | / |
 | `FIX-0b2d43af` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_surface.c:232` | memory | : 128bit 格式的 rg/ba 影子资源创建失败（VRAM 耗尽时） 原来直接 mwv207_resource(NULL) 再取 level_infos[] —— 野指针读，必崩。 这里清干净已建的那一份、放掉 surface 对纹理的引用后返回 NULL， 让调用者按 OOM 处理。 |
+| `FIX-49379768` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_vertex.c:160` | memory | : cb 只是 ctx->cb[stage][idx] 的栈上副本，u_upload_data 写进 cb.buffer 的是 const_uploader(=stream_uploader, 1MB 环形缓冲) 新给的一份引用。 原来直接返回，这份引用永久丢失：每 draw 漏 1 个引用，约 40 draw 后环形缓冲 换块，旧块引用数始终 >0 永不销毁 -> 每块 1MB 常驻，最终吃光 2GB VRAM (实测 3423 块 1MB，destroy 只有 1 次；B |
 | `FIX-e3ac5b53` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:352` | memory | : 着色器二进制 arena 的容量管理。 旧实现只在首次分配时申请 max(code_size*4*16, 2MB)，之后每个新变体都直接 往 state->bo_offset 处 memcpy，而"是否越界"的判断写在 memcpy 之后(只打一次 警告)。变体数一旦超过容量，下一次 memcpy 就写到 BO 映射之外，ARM 上访问 无背页的显存映射即 SIGBUS —— 实测 Xorg(glamor) 链接着色器时整个 X server abort，桌面会话一起重启 |
 | `FIX-27631287` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:383` | memory | : arena 优先放 GTT(系统内存)。着色器代码总共几 MB, 而 VRAM 一旦被大量纹理占满, TTM 在页错误里换不出页会直接给客户端发 SIGBUS(2026-12-18 16:31 实测: Xorg 链接着色器时整个桌面会话崩)。 放 GTT 后该 BO 的背页来自系统内存, 不受 VRAM 耗尽影响。 MWV207_SHADER_ARENA=vram 可回退旧行为, 便于做性能 A/B。 |
 | `FIX-cbcc4107` | umd/nir | `src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c:497` | compiler | : 同一个 struct mwv207_shader 会被重编译多次 —— 采样器视图 / 帧缓冲变化命中新的 shader key 时，mwv207_set_current_shader() 会再调一次 mwv207_compile_shader()。而 infile/outfile/link 这三份"本次编译产物"挂在 shader 上（不在本次编译上下文 c 里），填充时用的是 sf->num_reg = MAX2(sf->num_reg, idx + 1) / sf- |
@@ -159,11 +160,13 @@
 | `FIX-9b55b132` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:689` | capability | : I-3 —— 硬件解码器只有 4:0:0 / 4:2:0 两种色度采样 （寄存器表无采样格式选择字段，见 mwv207_video_codec.c 里 mwv207_profile_supported 上方注释）。VAAPI 侧已收回 422/444 声明， 正常客户端不会走到这里；万一有客户端绕过能力表硬塞 4:2:2/4:4:4 码流，这里显式拒绝并清掉本帧流数据，避免把错色度的画面当成功 解出来（end_frame 返回 void，无法向上报错）。 |
 | `FIX-52ea887f` | umd/video-codec | `src/mwv207-umd/drivers/mwv207/video-codec/mwv207_video_decoder.c:713` | hang | : I-4 —— 高位深（High10）H.264 同样跳过：按当前寄存器 配置提交会让 DEC 管线挂死（实测一个 10 帧样片触发 6 次 TDR， `job from 'av:h264:df0' to 'mwv207_dec0', timed out!`，输出面全 0）。 Hantro 系的 10bit H.264 需要 high10p 位流预转换，本驱动未实现， 能力表里也已收回 High10 声明。客户端若绕过能力表硬塞 10bit 码流， 这里直接拒绝，不把 DE |
 | `FIX-8ca4a5be` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm.h:182` | memory | : 由寄存器 0x9b0190 解出的显存总量, 单位 MB。 供 UMD 的 PIPE_CAP_VIDEO_MEMORY 上报, 取代 UMD 侧写死的 2048。 |
-| `FIX-a0a41efb` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:238` | memory | : GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r |
-| `FIX-da2063bc` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:347` | memory | : W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。 |
-| `FIX-17548272` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:364` | memory | : O2 —— 返回值语义必须与上面的缓存分支一致。 全函数以 bo->logical（= ptr + bo->offset）作为"该 BO 的 CPU 地址"的 唯一语义, 而这里却返回未加偏移的 ptr。一旦 slab 子分配被启用 (bo->offset != 0), 同一 BO 首次映射与后续命中缓存会返回两个不同地址, 调用方按 bo->offset 之外的口径写入就会写到相邻 BO 上。 当前 MWV207_FLAG_SUBALLOC 从未写入 pipe_reso |
-| `FIX-808ab4a0` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:461` | memory | : W6 —— CALLOC 之后必须判空再解引用。 原代码直接 pb_cache_init_entry(&bo->u.real.cache_entry, ...)， 分配失败时立刻写空指针；而本函数（外部 handle 导入路径）的其它 出错分支都是 goto unlock 返回 bo（此时 bo 为 NULL），调用方已有 NULL 处理，所以这里同样走 unlock 即可。 |
-| `FIX-2a8a2546` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:637` | submit | : 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在 缓存里, 2MB 预算只够一两块, 等于没有复用。 |
+| `FIX-a0a41efb` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:239` | memory | : GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r |
+| `FIX-1afcedad` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:264` | hang | : pb_buffer_lean::alignment_log2 从来没被填过(CALLOC 后为 0, 即"对齐=1")。pb_cache_reclaim_buffer() 里 pb_cache_is_buffer_compat() 用 pb_check_alignment(0x1000, 1<<alignment_log2) 判定, 于是缓存里每一个 1MB BO 都被判为"不兼容", 永远不会被复用, 到期即销毁 —— 这正是 实测 reuse=0 / destroy≈ |
+| `FIX-da2063bc` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:354` | memory | : W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。 |
+| `FIX-17548272` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:371` | memory | : O2 —— 返回值语义必须与上面的缓存分支一致。 全函数以 bo->logical（= ptr + bo->offset）作为"该 BO 的 CPU 地址"的 唯一语义, 而这里却返回未加偏移的 ptr。一旦 slab 子分配被启用 (bo->offset != 0), 同一 BO 首次映射与后续命中缓存会返回两个不同地址, 调用方按 bo->offset 之外的口径写入就会写到相邻 BO 上。 当前 MWV207_FLAG_SUBALLOC 从未写入 pipe_reso |
+| `FIX-808ab4a0` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:468` | memory | : W6 —— CALLOC 之后必须判空再解引用。 原代码直接 pb_cache_init_entry(&bo->u.real.cache_entry, ...)， 分配失败时立刻写空指针；而本函数（外部 handle 导入路径）的其它 出错分支都是 goto unlock 返回 bo（此时 bo 为 NULL），调用方已有 NULL 处理，所以这里同样走 unlock 即可。 |
+| `FIX-2a8a2546` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:645` | submit | : 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在 缓存里, 2MB 预算只够一两块, 等于没有复用。 |
+| `FIX-6e1e3cd0` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c:647` | hang | : 上传环(stream_uploader)每 ~5ms 换一个 1MB 缓冲， 原来 usecs_before_reuse=500000(0.5s) 意味着退役缓冲要躺 0.5s 才可复用， 而 32MB 缓存只够压 160ms 的新申请 —— 于是每次都超时淘汰、重新 GEM_CREATE， 实测 196 个 1MB BO/秒的纯churn。降到 50ms 并放大缓存到 64MB 后, 退役缓冲能在被淘汰前达到复用时限 -> pb_cache 命中, churn 归零。  |
 | `FIX-90cd05c8` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c:127` | quirk | : W12 —— 四处分配都要判空，并把原来的 assert(cmd->buf) 换成显式错误返回。release 构建会定义 NDEBUG， assert 被整个编译掉，届时分配失败会一路带到 GPU 提交阶段才炸， 现场完全看不出是内存不足。调用方（mwv207_create_cmd）已 assert 返回值非空，故这里返回 NULL 即可。 |
 | `FIX-b5e601ac` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c:287` | sync | : O3 —— 每个 0x100 字节槽里只有前 src_dat->size 字节 是有效数据（sizeof(struct mwv207_texture_config) = 156 = 0x9C）， 而 dest_dat->size 恒按 0x100 步进，于是每槽尾部约 100 字节保持 未初始化；KMD 会把整个 dat BO 逐字节拷进内核并交给硬件 （mwv207_submit.c 的 copy_from_user 路径），造成 GPU 可见的 未初始化堆内容。先把整 |
 | `FIX-f9f0fd4a` | umd/winsys | `src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_cs.c:448` | hang | : O4 —— 原来的 -EBUSY 重试是没有上限的 busy-loop， 内核一旦因为队列满而长期返回 -EBUSY（例如上一个 job 卡住），这里就 永远转下去，用户态表现为 firefox/游戏直接冻住且无法 Ctrl-C。 另外每次重试都会让 KMD 重新走一遍 submit 路径；如果内核已经 fd_install 过 fence_fd 才失败，重试会把它覆盖掉 → fd 泄漏。 改成有上限（约 2 秒）并直接放弃，同时把错误上报给调用方。 |

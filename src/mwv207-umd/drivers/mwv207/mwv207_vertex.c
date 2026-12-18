@@ -137,13 +137,18 @@ get_ubo_offset(struct mwv207_context *ctx,
    struct mwv207_resource *res;
    struct pipe_constant_buffer cb = ctx->cb[stage][idx];
 
-   if (!cb.buffer)
+   bool uploaded = false;
+   if (!cb.buffer) {
       u_upload_data(ctx->base.const_uploader, 0, cb.buffer_size,
          256, cb.user_buffer, &ubo_offset, &cb.buffer);
-   else
+      uploaded = true;
+   } else
       ubo_offset = cb.buffer_offset;
 
    ubo_offset += base;
+
+   if (!cb.buffer)
+      return 0;
 
    res = mwv207_resource(cb.buffer);
    uint32_t bo_idx = ctx->ws->cmdbuf_add_bo(ctx->cmd, res->bo, 0x1);
@@ -151,6 +156,16 @@ get_ubo_offset(struct mwv207_context *ctx,
    uint32_t type   = 0x1;
    uint32_t pad    = 0;
    ctx->ws->cmdbuf_add_relloc(ctx->cmd, bo_idx, cmd_offset, ubo_offset, type, pad);
+
+   /* FIX(jm9100-oss): cb 只是 ctx->cb[stage][idx] 的栈上副本，u_upload_data 写进
+    * cb.buffer 的是 const_uploader(=stream_uploader, 1MB 环形缓冲) 新给的一份引用。
+    * 原来直接返回，这份引用永久丢失：每 draw 漏 1 个引用，约 40 draw 后环形缓冲
+    * 换块，旧块引用数始终 >0 永不销毁 -> 每块 1MB 常驻，最终吃光 2GB VRAM
+    * (实测 3423 块 1MB，destroy 只有 1 次；BOTRACE 也看到 tocache=0)。
+    * BO 生命周期由 cmdbuf_add_bo 内部的 bo_reference 保证到本次提交结束，
+    * 所以这里可以安全释放这份 pipe_resource 引用。 */
+   if (uploaded)
+      pipe_resource_reference(&cb.buffer, NULL);
 
    return ubo_offset;
 }

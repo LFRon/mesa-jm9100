@@ -37,6 +37,7 @@
 #include "util/os_time.h"
 #include "util/u_memory.h"
 #include "util/u_inlines.h"
+#include "util/u_math.h"
 #include "util/u_hash_table.h"
 #include "frontend/sw_winsys.h"
 #include "util/os_mman.h"
@@ -260,6 +261,12 @@ no_slab:
 
    bo->base.base.placement = args.in.alignment;
    bo->base.base.usage = 0;
+   /* FIX(jm9100-oss): pb_buffer_lean::alignment_log2 从来没被填过(CALLOC 后为 0,
+    * 即"对齐=1")。pb_cache_reclaim_buffer() 里 pb_cache_is_buffer_compat()
+    * 用 pb_check_alignment(0x1000, 1<<alignment_log2) 判定, 于是缓存里每一个
+    * 1MB BO 都被判为"不兼容", 永远不会被复用, 到期即销毁 —— 这正是
+    * 实测 reuse=0 / destroy≈gem 的原因。填上真实对齐后复用才生效。 */
+   bo->base.base.alignment_log2 = util_logbase2(args.in.alignment);
    bo->base.base.size = size;
    bo->base.vtbl = &mwv207_winsys_bo_vtbl;
 
@@ -468,6 +475,7 @@ mwv207_drm_bo_from_handle(struct mwv207_winsys *ws,
    pb_cache_init_entry(&ws->bo_cache, &bo->u.real.cache_entry, &bo->base.base, 0);
    bo->base.base.placement = size;
    bo->base.base.usage = 0;
+   bo->base.base.alignment_log2 = util_logbase2(0x1000);
    bo->base.base.size = size;
    bo->base.vtbl = &mwv207_winsys_bo_vtbl;
    bo->handle = handle;
@@ -636,8 +644,15 @@ void mwv207_bo_init_function(struct mwv207_winsys *ws)
 
    /* FIX(jm9100-oss): 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在
     * 缓存里, 2MB 预算只够一两块, 等于没有复用。*/
+   /* FIX(jm9100-oss): 上传环(stream_uploader)每 ~5ms 换一个 1MB 缓冲，
+    * 原来 usecs_before_reuse=500000(0.5s) 意味着退役缓冲要躺 0.5s 才可复用，
+    * 而 32MB 缓存只够压 160ms 的新申请 —— 于是每次都超时淘汰、重新 GEM_CREATE，
+    * 实测 196 个 1MB BO/秒的纯churn。降到 50ms 并放大缓存到 64MB 后,
+    * 退役缓冲能在被淘汰前达到复用时限 -> pb_cache 命中, churn 归零。
+    * 复用安全性由 mwv207_bo_can_reclaim()(reference==0 + mwv207_drm_bo_wait
+    * 无限等待 GPU 空闲) 保证, 不会把在飞的 BO 交出去。 */
    pb_cache_init(&ws->bo_cache, MWV207_MAX_CACHED_HEAPS,
-                 500000, 2.0f, 0, 0x2000000,
+                 50000, 2.0f, 0, 0x4000000,
                  offsetof(struct mwv207_bo, u.real.cache_entry), NULL,
                  mwv207_bo_destroy, mwv207_bo_can_reclaim);
 

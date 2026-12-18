@@ -672,6 +672,14 @@
   "text": ": 128bit 格式的 rg/ba 影子资源创建失败（VRAM 耗尽时） 原来直接 mwv207_resource(NULL) 再取 level_infos[] —— 野指针读，必崩。 这里清干净已建的那一份、放掉 surface 对纹理的引用后返回 NULL， 让调用者按 OOM 处理。"
  },
  {
+  "id": "FIX-49379768",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_vertex.c",
+  "line": 160,
+  "module": "umd/gallium",
+  "category": "memory",
+  "text": ": cb 只是 ctx->cb[stage][idx] 的栈上副本，u_upload_data 写进 cb.buffer 的是 const_uploader(=stream_uploader, 1MB 环形缓冲) 新给的一份引用。 原来直接返回，这份引用永久丢失：每 draw 漏 1 个引用，约 40 draw 后环形缓冲 换块，旧块引用数始终 >0 永不销毁 -> 每块 1MB 常驻，最终吃光 2GB VRAM (实测 3423 块 1MB，destroy 只有 1 次；B"
+ },
+ {
   "id": "FIX-e3ac5b53",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
   "line": 352,
@@ -1010,15 +1018,23 @@
  {
   "id": "FIX-a0a41efb",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 238,
+  "line": 239,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r"
  },
  {
+  "id": "FIX-1afcedad",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 264,
+  "module": "umd/winsys",
+  "category": "hang",
+  "text": ": pb_buffer_lean::alignment_log2 从来没被填过(CALLOC 后为 0, 即\"对齐=1\")。pb_cache_reclaim_buffer() 里 pb_cache_is_buffer_compat() 用 pb_check_alignment(0x1000, 1<<alignment_log2) 判定, 于是缓存里每一个 1MB BO 都被判为\"不兼容\", 永远不会被复用, 到期即销毁 —— 这正是 实测 reuse=0 / destroy≈"
+ },
+ {
   "id": "FIX-da2063bc",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 347,
+  "line": 354,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。"
@@ -1026,7 +1042,7 @@
  {
   "id": "FIX-17548272",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 364,
+  "line": 371,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": O2 —— 返回值语义必须与上面的缓存分支一致。 全函数以 bo->logical（= ptr + bo->offset）作为\"该 BO 的 CPU 地址\"的 唯一语义, 而这里却返回未加偏移的 ptr。一旦 slab 子分配被启用 (bo->offset != 0), 同一 BO 首次映射与后续命中缓存会返回两个不同地址, 调用方按 bo->offset 之外的口径写入就会写到相邻 BO 上。 当前 MWV207_FLAG_SUBALLOC 从未写入 pipe_reso"
@@ -1034,7 +1050,7 @@
  {
   "id": "FIX-808ab4a0",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 461,
+  "line": 468,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": W6 —— CALLOC 之后必须判空再解引用。 原代码直接 pb_cache_init_entry(&bo->u.real.cache_entry, ...)， 分配失败时立刻写空指针；而本函数（外部 handle 导入路径）的其它 出错分支都是 goto unlock 返回 bo（此时 bo 为 NULL），调用方已有 NULL 处理，所以这里同样走 unlock 即可。"
@@ -1042,10 +1058,18 @@
  {
   "id": "FIX-2a8a2546",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 637,
+  "line": 645,
   "module": "umd/winsys",
   "category": "submit",
   "text": ": 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在 缓存里, 2MB 预算只够一两块, 等于没有复用。"
+ },
+ {
+  "id": "FIX-6e1e3cd0",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 647,
+  "module": "umd/winsys",
+  "category": "hang",
+  "text": ": 上传环(stream_uploader)每 ~5ms 换一个 1MB 缓冲， 原来 usecs_before_reuse=500000(0.5s) 意味着退役缓冲要躺 0.5s 才可复用， 而 32MB 缓存只够压 160ms 的新申请 —— 于是每次都超时淘汰、重新 GEM_CREATE， 实测 196 个 1MB BO/秒的纯churn。降到 50ms 并放大缓存到 64MB 后, 退役缓冲能在被淘汰前达到复用时限 -> pb_cache 命中, churn 归零。 "
  },
  {
   "id": "FIX-90cd05c8",
