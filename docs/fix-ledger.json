@@ -56,9 +56,17 @@
   "text": ": 把 BO 强行迁到 GTT(系统内存)再 validate。成功返回 0。 用于 fault 路径在 VRAM 换不出页时兜底, 避免直接 SIGBUS 杀掉客户端。"
  },
  {
+  "id": "FIX-a746eef0",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 56,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 本函数名为 force_gtt, 原实现却传 0x2(=TTM_PL_VRAM), 等于\"在 VRAM 换不出页时再强行塞回 VRAM\", 永远失败 -> SIGBUS。 0x4 才是 TTM_PL_TT(GTT/系统内存)。"
+ },
+ {
   "id": "FIX-141cbcbb",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 70,
+  "line": 73,
   "module": "kmd",
   "category": "hang",
   "text": ": 交互卡死修复 —— mwv207_bo_fault_reserve_notify() 返回的是 int errno（可能是负值，如 -ENOMEM）。原代码把它的返回值 直接赋给 vm_fault_t（unsigned int）并 return，负值会变成 0xFFFFFFF4 之类，其中含 VM_FAULT_COMPLETED(0x4000) 位。 mm 核心看到 VM_FAULT_COMPLETED 会认为 fault handler 已经自己释放了 mmap_loc"
@@ -66,7 +74,7 @@
  {
   "id": "FIX-063b3939",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 81,
+  "line": 84,
   "module": "kmd",
   "category": "memory",
   "text": ": 显存/GTT 双双吃紧时 reserve_notify 换不出页。 先强行把 BO 迁到 GTT(系统内存)再继续, 而不是立刻 SIGBUS —— 2026-12-18 16:31 实测这条路径直接让整个 Xorg 收总线错误、 桌面会话跟着重启。"
@@ -74,15 +82,23 @@
  {
   "id": "FIX-8ee291aa",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 155,
+  "line": 158,
   "module": "kmd",
   "category": "hang",
   "text": ": proactive 分流 —— TT 高水位时让新 GTT BO 直接 优先 VRAM, 避免先撞满的 TT 触发 GFP_DMA direct reclaim 自旋。 读 TT usage 的方式与 mem_info_gtt_used_show() 一致(注意 6.6 的 ttm_resource_manager_usage() 返回字节数, 不要乘 PAGE_SIZE)。"
  },
  {
+  "id": "FIX-83fed190",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 166,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": 只分流纯 GPU BO(未置 bit0)。带 CPU_ACCESS 的 BO 是上传/映射缓冲, 把它们塞进 VRAM 会把 2GB 显存吃干, 正是 CS 卡死的放大环节; 这类 BO 留在 TT, 由 populate 闸门快速 失败而不是污染 VRAM。"
+ },
+ {
   "id": "FIX-c4e505f9",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 176,
+  "line": 183,
   "module": "kmd",
   "category": "hang",
   "text": ": DMA 压力驱动的 proactive 分流。TT 用量阈值(gtt_spill_mb) 只是间接指标；真正决定\"会不会自旋\"的是低 4GB 页还剩多少。这里直接以 实时余量为判据：DMA 页已紧张且请求的是 GTT，就把 VRAM 放到 placement 首位(TTM 按 VRAM->TT->SYSTEM 顺序落位)，让 BO 直接落全 VRAM(bit2)， 完全不碰 DMA 页，也就没有 reclaim 自旋。 只对不需要 CPU 访问(未置 bit0)的 BO "
@@ -90,7 +106,7 @@
  {
   "id": "FIX-6e95a6fa",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 190,
+  "line": 197,
   "module": "kmd",
   "category": "memory",
   "text": ": PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高 dma32_pages_limit 也无效。VRAM 是独立的 ~2GB 池且几乎全空, 分配失败时把 VRAM(0x2) 加进 placement 再试一次, 让 TTM 优先落 VRAM(BAR2 256M"
@@ -112,6 +128,22 @@
   "text": ": 对齐粒度做成可调，便于 A/B。 lite 机型原为 32（burst=5），但该机 PCIe 为 Gen3 x8(7.88GB/s)， 实测 DMA 仅 2.7GB/s，离链路很远，对齐/burst 可能是限制因素。"
  },
  {
+  "id": "FIX-f5866040",
+  "path": "src/kernel-6.6/mwv207_submit.c",
+  "line": 26,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 提交期允许 CPU 可访问 BO 落 VRAM 的水位(% of VRAM)。 超过该水位后退回 GTT, 避免上传块把 VRAM 吃满后触发 fault/SIGBUS 死亡螺旋。 0 = 全部走 GTT(最省 VRAM, 顶点读带宽最低)。"
+ },
+ {
+  "id": "FIX-13302510",
+  "path": "src/kernel-6.6/mwv207_submit.c",
+  "line": 581,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 显存放大根因修复。 原实现把每个非 DMA job 的 BO 一律 placement 到 0x2(=TTM_PL_VRAM)。但 CPU 可访问的上传块 (顶点/索引/常量, CPU_ACCESS 即 flags bit0) 在创建时 是按 GTT 申请的, 提交时被强迁 VRAM 后: 1) 每帧几十个 1MB 上传块把 2GB VRAM 以 ~45MB/s 吃满; 2) VRAM 满后 fault 兜底又失败 -> SIGBUS -> 客户端与 Xorg 一起被带走"
+ },
+ {
   "id": "FIX-e3c532ac",
   "path": "src/kernel-6.6/mwv207_ttm.c",
   "line": 157,
@@ -128,9 +160,17 @@
   "text": ": 现场开关。默认 1=启用自旋闸门; 0 可整体回退到旧行为, 便于 A/B 定位\"打开游戏后卡屏\"是否与闸门相关: sudo sh -c 'echo 0 > /sys/module/mwv207/parameters/dma_gate'"
  },
  {
+  "id": "FIX-306bb5d8",
+  "path": "src/kernel-6.6/mwv207_ttm.c",
+  "line": 194,
+  "module": "kmd",
+  "category": "hang",
+  "text": ": 原来用 \"free < need + margin\" 判定, 等于要求整个 ZONE_DMA 的余量必须能一次装下本请求 —— 本机 ZONE_DMA 很小, 于是 4MB/8MB 的单块分配永远被判\"缺页\", 直接 -ENOMEM: Mesa 的 4MB 上传 ring 因此永远建不出来(实测每秒数万次 failed to create bo), 顶点 上传路径空转。真正的目的是\"别在见底时进 direct reclaim 自旋\", 而 ttm_pool_alloc 已"
+ },
+ {
   "id": "FIX-b0024833",
   "path": "src/kernel-6.6/mwv207_ttm.c",
-  "line": 203,
+  "line": 211,
   "module": "kmd",
   "category": "hang",
   "text": ": 交互卡顿修复 —— 本机 DMA32 zone 不存在，GTT 硬顶 约 1.8GB（32 位 PTE 决定）。ZONE_DMA 见底时 TTM 默认的 GFP 带 __GFP_DIRECT_RECLAIM，会在同步路径里自旋几十秒（表现为主页面卡顿、 io.flutter.rast 100% CPU）。这里让页分配在少数几次重试后快速失败， 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取 ctx->g"
@@ -138,7 +178,7 @@
  {
   "id": "FIX-58c6f0a3",
   "path": "src/kernel-6.6/mwv207_ttm.c",
-  "line": 211,
+  "line": 219,
   "module": "kmd",
   "category": "hang",
   "text": ": 防 direct-reclaim 自旋闸门。DMA 页余量不足时直接 返回 -ENOMEM，绝不进入分配器的 reclaim 路径（那会自旋数十秒并让 Xorg 卡死整屏）。注意 VRAM manager 的 use_tt=false，落 VRAM 的 BO 根本不会走 populate（见 ttm_bo_handle_move_mem），所以这个闸门不会 拦住 VRAM 兜底；只有真正需要低 4GB 页的 TT/SYSTEM 落位才会到这里。 gem_create 已在"
@@ -418,7 +458,7 @@
  {
   "id": "FIX-cde41f9a",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 66,
+  "line": 84,
   "module": "umd/gallium",
   "category": "format",
   "text": ": the 16-bit normalized formats must stay LINEAR. mwv207_transfer_map()/unmap() move texel data through a linear staging resource and copy it into the tiled resource with a 2D blit (mwv207_blit_resource_box()). For these formats the blit do"
@@ -426,15 +466,23 @@
  {
   "id": "FIX-869d917f",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 158,
+  "line": 176,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": 平铺元数据 BO 也可能分配失败; 原来紧接着就 bo_map(tile->bo) 解引用 bo->logical, 同样是段错误来源。失败时 返回错误, 让 mwv207_set_miptree 把资源降级成线性模式。"
  },
  {
+  "id": "FIX-e03bbc81",
+  "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
+  "line": 389,
+  "module": "umd/gallium",
+  "category": "hang",
+  "text": ": 上传/流式缓冲必须允许 pb_cache 复用。u_upload_create_default() 默认用 1MB 的 PIPE_USAGE_STREAM buffer, 每次 u_upload_flush 都会丢掉旧块再要新块; 不给 MWV207_FLAG_REUSE 时每次都新建一块 1MB GEM, GPU 未退场期间大量 1MB BO 同时在场(实测 3000 次/秒), GTT 先被吃满, 随后经 gtt_spill_mb 溢进 VRAM, 最终 VRAM 2"
+ },
+ {
   "id": "FIX-72a54308",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 384,
+  "line": 419,
   "module": "umd/gallium",
   "category": "hang",
   "text": ": BO 创建失败绝不能返回一个 bo==NULL 的 resource。 原来这里直接 return &res->base, 上层拿到后第一次 bo_map(ctx->ws, res->bo) 会 deref bo->logical, 直接段错误 —— 表现就是应用只打一行 \"failed to create bo\" 然后窗口无声消失(用户反馈的 PureLive 卡死)。 对照 vendor 22.3.7 的写法: 释放并报告失败, 让 Mesa 走常规 error pa"
@@ -442,7 +490,7 @@
  {
   "id": "FIX-7efd4126",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 640,
+  "line": 678,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": bo_map 失败(NULL)时统一释放 transfer 并返回 NULL。 2026-12-18 13:12 的 Xorg SIGSEGV 就是因为这里没判空: VRAM/DMA 分配失败后 bo_map 返回 NULL, 代码继续做 (uint8_t *)NULL + offset, 随后 util_copy_box (u_surface.c:77) 解引用 -> 崩在 mwv207_dri.so 偏移 0x62c7e4。 干净地返回 NULL 时 Mesa 会走 "
@@ -450,7 +498,7 @@
  {
   "id": "FIX-06f85c49",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 685,
+  "line": 723,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": P6 —— 缓冲区写入（glBufferSubData / 映射写）必须 等 GPU 吃完该 BO。WebRender 每帧往 UBO 里写大量\"每 draw 的变换矩阵\"， 如果上一批命令还在流水线里，CPU 的新写入会让在途 draw 用上新矩阵， 表现为某一批图元被缩放/平移到别处（Firefox 标签栏出现\"微缩 chrome\"）。 只在纯写时等待：读路径本身已有 valid_buffer_range 判断。"
@@ -458,7 +506,7 @@
  {
   "id": "FIX-0baf9406",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 690,
+  "line": 728,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": N19 —— PERSISTENT/UNSYNCHRONIZED 的写映射由调用者自己 负责顺序：Mesa 的常量/顶点上传用的是 1 MB 环形缓冲，每次 map 的区间都不同 （实测 box.x 每次递增 24 B），环形推进本身避免了与在途 GPU 读写冲突。 此前这里按 valid_buffer_range 相交就强制提交 + 无限等待，导致 client-array 形态每 draw 2 次 ioctl、26–44 µs/draw（VBO 形态只要 0.5 µs"
@@ -466,7 +514,7 @@
  {
   "id": "FIX-44db3330",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 790,
+  "line": 828,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": 这里原来裸 return NULL —— trans 已 slab_alloc、 且已 pipe_resource_reference(&trans->base.resource, pres)（673-677 行）， 直接返回会泄漏 transfer 结构与对 pres 的强引用，那张纹理的显存因此 永远回收不了。VRAM 耗尽时这条分支每次失败漏一次，越漏越紧 --> 必须走统一清理。"
@@ -474,7 +522,7 @@
  {
   "id": "FIX-113ea5f1",
   "path": "src/mwv207-umd/drivers/mwv207/mwv207_resource.c",
-  "line": 1010,
+  "line": 1048,
   "module": "umd/gallium",
   "category": "memory",
   "text": ": 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18"
@@ -962,7 +1010,7 @@
  {
   "id": "FIX-a0a41efb",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 189,
+  "line": 238,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": GEM_CREATE 失败时原来直接放弃, 但失败往往只是 TT/DMA32 页池瞬时打满(PureLive 长跑把 32 位可寻址内存吃到 ~1.8GB 上限)。pb_cache 里可能缓存着几百 MB 已空闲的 BO, slab 分配失败路径(上面)已经这么做, 这里补上同样的回收再重试, 让缓存的 BO 先归还给 KMD 再申请, 避免无谓地丢帧/崩溃。 无条件回收(不看 REUSE flag): 失败的 BO 多数只带 CPU_ACCESS, pb_cache_r"
@@ -970,7 +1018,7 @@
  {
   "id": "FIX-da2063bc",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 297,
+  "line": 347,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": W7 —— GEM_MMAP 失败必须返回 NULL。 原来只 printf 然后继续用 args.out.offset；该 ioctl 失败时这个字段 没有被内核写过（这里 memset 过所以是 0），等于拿 offset 0 去 mmap， 映射到的不是本 BO —— 后续读写会破坏相邻显存，而且完全没有报错。"
@@ -978,7 +1026,7 @@
  {
   "id": "FIX-17548272",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 314,
+  "line": 364,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": O2 —— 返回值语义必须与上面的缓存分支一致。 全函数以 bo->logical（= ptr + bo->offset）作为\"该 BO 的 CPU 地址\"的 唯一语义, 而这里却返回未加偏移的 ptr。一旦 slab 子分配被启用 (bo->offset != 0), 同一 BO 首次映射与后续命中缓存会返回两个不同地址, 调用方按 bo->offset 之外的口径写入就会写到相邻 BO 上。 当前 MWV207_FLAG_SUBALLOC 从未写入 pipe_reso"
@@ -986,10 +1034,18 @@
  {
   "id": "FIX-808ab4a0",
   "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
-  "line": 411,
+  "line": 461,
   "module": "umd/winsys",
   "category": "memory",
   "text": ": W6 —— CALLOC 之后必须判空再解引用。 原代码直接 pb_cache_init_entry(&bo->u.real.cache_entry, ...)， 分配失败时立刻写空指针；而本函数（外部 handle 导入路径）的其它 出错分支都是 goto unlock 返回 bo（此时 bo 为 NULL），调用方已有 NULL 处理，所以这里同样走 unlock 即可。"
+ },
+ {
+  "id": "FIX-2a8a2546",
+  "path": "src/mwv207-umd/winsys/mwv207/drm/mwv207_drm_bo.c",
+  "line": 637,
+  "module": "umd/winsys",
+  "category": "submit",
+  "text": ": 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在 缓存里, 2MB 预算只够一两块, 等于没有复用。"
  },
  {
   "id": "FIX-90cd05c8",
