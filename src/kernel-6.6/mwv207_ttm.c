@@ -191,7 +191,15 @@ bool mwv207_dma_pages_short(u64 bytes)
 #endif
 	need = DIV_ROUND_UP_ULL(bytes, PAGE_SIZE);
 
-	return (u64)free_pages < need + (u64)margin;
+	/* FIX(jm9100-oss): 原来用 "free < need + margin" 判定, 等于要求整个
+	 * ZONE_DMA 的余量必须能一次装下本请求 —— 本机 ZONE_DMA 很小, 于是
+	 * 4MB/8MB 的单块分配永远被判"缺页", 直接 -ENOMEM: Mesa 的 4MB 上传
+	 * ring 因此永远建不出来(实测每秒数万次 failed to create bo), 顶点
+	 * 上传路径空转。真正的目的是"别在见底时进 direct reclaim 自旋", 而
+	 * ttm_pool_alloc 已用 __GFP_RETRY_MAYFAIL(gfp_retry_mayfail) 保证
+	 * 有界重试, 所以这里只需在 zone 已低于低水位时挡一下即可, 不应按
+	 * 请求大小设门槛。(need 保留用于日志/调试) */
+	return (u64)free_pages < (u64)margin;
 }
 
 static int mwv207_ttm_tt_populate(struct ttm_device *bdev,

@@ -53,7 +53,10 @@ static int mwv207_gem_force_gtt(struct ttm_buffer_object *bo)
 	if (!jbo)
 		return -EINVAL;
 
-	mwv207_bo_placement_from_domain(jbo, 0x2, false);
+	/* FIX(jm9100-oss): 本函数名为 force_gtt, 原实现却传 0x2(=TTM_PL_VRAM),
+	 * 等于"在 VRAM 换不出页时再强行塞回 VRAM", 永远失败 -> SIGBUS。
+	 * 0x4 才是 TTM_PL_TT(GTT/系统内存)。 */
+	mwv207_bo_placement_from_domain(jbo, 0x4, false);
 	return ttm_bo_validate(bo, &jbo->placement, &ctx);
 }
 
@@ -160,8 +163,12 @@ static int mwv207_gem_create(struct mwv207_device *jdev,
 		struct ttm_resource_manager *tt_man =
 			ttm_manager_type(&jdev->bdev, TTM_PL_TT);
 		u64 tt_used = tt_man ? ttm_resource_manager_usage(tt_man) : 0;
+		/* FIX(jm9100-oss): 只分流纯 GPU BO(未置 bit0)。带 CPU_ACCESS 的
+		 * BO 是上传/映射缓冲, 把它们塞进 VRAM 会把 2GB 显存吃干,
+		 * 正是 CS 卡死的放大环节; 这类 BO 留在 TT, 由 populate 闸门快速
+		 * 失败而不是污染 VRAM。*/
 		if (tt_used > (u64)gtt_spill_mb * 1024 * 1024 &&
-		    (preferred_domain & 0x4)) {
+		    (preferred_domain & 0x4) && !(flags & (1 << 0))) {
 			/* 把 VRAM 加入 placement: placement_from_domain() 按
 			 * VRAM->TT->SYSTEM 顺序填充, TTM 优先落 VRAM。
 			 * 置 bit0(CPU_ACCESS) 把 VRAM lpfn 限到 visible_vram_size,

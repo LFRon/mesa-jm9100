@@ -38,6 +38,24 @@
 #include "mwv207_cmd.h"
 #include "mwv207_context.h"
 #include "mwv207_screen.h"
+/* TEMP-DEBUG: 1MB 上传缓冲存活/引用计数直方图 */
+#define MWV207_DBG_MAX 65536
+static struct pipe_resource *mwv207_dbg_live[MWV207_DBG_MAX];
+static unsigned mwv207_dbg_live_n;
+static void mwv207_dbg_live_add(struct pipe_resource *r)
+{
+   if (mwv207_dbg_live_n < MWV207_DBG_MAX)
+      mwv207_dbg_live[mwv207_dbg_live_n++] = r;
+   if ((mwv207_dbg_live_n % 200) == 0) {
+      unsigned h[8] = {0};
+      for (unsigned i = 0; i < mwv207_dbg_live_n; i++) {
+         unsigned c = mwv207_dbg_live[i]->reference.count;
+         h[c < 8 ? c : 7]++;
+      }
+      fprintf(stderr, "[LIVEDBG] n=%u rc1=%u rc2=%u rc3=%u rc4=%u rc5=%u rc6=%u rc7p=%u\n",
+              mwv207_dbg_live_n, h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+   }
+}
 #include "mwv207_blit.h"
 
 /* 上传暂存等待上限: GPU 正常时 blit 在 1 ms 量级结束, 100 ms 足够;
@@ -307,6 +325,9 @@ mwv207_resource_destroy(struct pipe_screen *pscreen, struct pipe_resource *pres)
 
    util_range_destroy(&res->valid_buffer_range);
 
+   if (pres->width0 >= 1048576 && getenv("MWV207_BO_TRACE"))
+      fprintf(stderr, "[RDEST] size=%u\n", pres->width0);
+
    screen->ws->bo_reference(screen->ws, &res->bo, NULL);
 
    if (pres->target != PIPE_BUFFER) {
@@ -348,6 +369,11 @@ resource_create(struct pipe_screen *pscreen,
    else
       mwv207_set_miptree(screen, res, whandle);
 
+   if (templ->width0 >= 1048576 && getenv("MWV207_BO_TRACE"))
+      fprintf(stderr, "[RESCALL] size=%u usage=%#x bind=%#x flags=%#x caller_off=%td\n",
+              templ->width0, templ->usage, templ->bind, templ->flags,
+              (char *)__builtin_return_address(0) - (char *)resource_create);
+
    if ((res->base.flags & (PIPE_RESOURCE_FLAG_DRV_PRIV<<0)) || res->mode != MWV207_LINEAR)
       flag = MWV207_FLAG_NO_CPU_ACCESS;
 
@@ -359,6 +385,15 @@ resource_create(struct pipe_screen *pscreen,
 
    if (res->base.bind & PIPE_BIND_SHARED)
       flag = MWV207_FLAG_2D_ACCESS;
+
+   /* FIX(jm9100-oss): 上传/流式缓冲必须允许 pb_cache 复用。u_upload_create_default()
+    * 默认用 1MB 的 PIPE_USAGE_STREAM buffer, 每次 u_upload_flush 都会丢掉旧块再要新块;
+    * 不给 MWV207_FLAG_REUSE 时每次都新建一块 1MB GEM, GPU 未退场期间大量 1MB BO
+    * 同时在场(实测 3000 次/秒), GTT 先被吃满, 随后经 gtt_spill_mb 溢进 VRAM,
+    * 最终 VRAM 2GB 全满 -> 分配全部失败 -> 游戏卡死、Xorg 被拖崩。*/
+   if (res->base.target == PIPE_BUFFER &&
+       (res->base.usage & (PIPE_USAGE_STREAM | PIPE_USAGE_DYNAMIC)))
+      flag |= MWV207_FLAG_REUSE;
 
    /* DRV_PRIV<<3: 回读暂存请求放在 VRAM。BLT 引擎 tiled->linear 写 VRAM 约
     * 12 GB/s, 写 GTT(系统内存) 只有 ~27 MB/s 量级(小 box 甚至固定 1.5 ms 级),
@@ -387,6 +422,9 @@ resource_create(struct pipe_screen *pscreen,
     * "failed to create bo" 然后窗口无声消失(用户反馈的 PureLive 卡死)。
     * 对照 vendor 22.3.7 的写法: 释放并报告失败, 让 Mesa 走常规 error path。
     * (from_handle 路径的 BO 归 winsys export table 所有, 此处无需释放 BO。)*/
+   if (res->bo && res->size >= 1048576 && getenv("MWV207_BO_TRACE"))
+      mwv207_dbg_live_add(&res->base);
+
    if (!res->bo) {
       if (res->linear)
          pscreen->resource_destroy(pscreen, res->linear);

@@ -23,6 +23,14 @@
 #include "mwv207_bo.h"
 #include "mwv207_gem.h"
 
+/* FIX(jm9100-oss): 提交期允许 CPU 可访问 BO 落 VRAM 的水位(% of VRAM)。
+ * 超过该水位后退回 GTT, 避免上传块把 VRAM 吃满后触发 fault/SIGBUS 死亡螺旋。
+ * 0 = 全部走 GTT(最省 VRAM, 顶点读带宽最低)。 */
+static unsigned int submit_vram_pct = 90;
+module_param(submit_vram_pct, uint, 0644);
+MODULE_PARM_DESC(submit_vram_pct,
+		"VRAM usage %% above which CPU-accessible BOs are submitted to GTT");
+
 static inline int mwv207_submit_select_engine(struct drm_device *dev, struct mwv207_job *mjob,
 		struct drm_mwv207_submit *args)
 {
@@ -563,11 +571,34 @@ static int mwv207_submit_validate(struct drm_device *dev, struct mwv207_job *mjo
 
 			mwv207_bo_placement_from_domain(jbo, 0x4, 0);
 		} else {
+			struct mwv207_device *jdev2 = ddev_to_jdev(dev);
+			u32 dom = 0x2;
 
 			jbo->flags |= (1<<2);
 			if (i >= mjob->nr_bos)
 				jbo->flags |= (1<<0);
-			mwv207_bo_placement_from_domain(jbo, 0x2, 0);
+
+			/* FIX(jm9100-oss): 显存放大根因修复。
+			 * 原实现把每个非 DMA job 的 BO 一律 placement 到
+			 * 0x2(=TTM_PL_VRAM)。但 CPU 可访问的上传块
+			 * (顶点/索引/常量, CPU_ACCESS 即 flags bit0) 在创建时
+			 * 是按 GTT 申请的, 提交时被强迁 VRAM 后: 
+			 *  1) 每帧几十个 1MB 上传块把 2GB VRAM 以 ~45MB/s 吃满;
+			 *  2) VRAM 满后 fault 兜底又失败 -> SIGBUS -> 客户端与
+			 *     Xorg 一起被带走。
+			 * 现在: CPU 可访问的 BO 只在 VRAM 有余量(低于
+			 * submit_vram_pct%)时才放 VRAM, 否则留在 GTT;
+			 * 非 CPU 访问的(贴图/render target)仍优先 VRAM 拿带宽。*/
+			if (jbo->flags & (1<<0)) {
+				struct ttm_resource_manager *vram =
+					ttm_manager_type(&jdev2->bdev, TTM_PL_VRAM);
+				u64 used = vram ? ttm_resource_manager_usage(vram) : 0;
+				u64 cap  = vram ? (vram->size / 100) * submit_vram_pct : 0;
+
+				if (vram && used + jbo->tbo.base.size > cap)
+					dom = 0x4;
+			}
+			mwv207_bo_placement_from_domain(jbo, dom, 0);
 		}
 
 		ret = ttm_bo_validate(&jbo->tbo, &jbo->placement, &ctx);

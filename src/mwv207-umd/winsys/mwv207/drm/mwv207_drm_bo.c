@@ -30,6 +30,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <xf86drm.h>
 
@@ -42,6 +43,43 @@
 
 #include "mwv207_drm_winsys.h"
 #include "mwv207_drm_bo.h"
+
+/* DEBUG(jm9100-oss): MWV207_BO_TRACE=1 时逐笔打印 BO 申请/释放,
+ * 用于定位显存放大来源(按 size+返回地址聚合)。零开销(默认关闭)。 */
+static int
+mwv207_bo_trace_on(void)
+{
+   static int on = -1;
+   if (on < 0)
+      on = getenv("MWV207_BO_TRACE") ? 1 : 0;
+   return on;
+}
+
+static long long mwv207_bo_live;
+
+static void
+mwv207_bo_trace(const char *kind, uint64_t size, unsigned dom, unsigned flag,
+                const void *ra)
+{
+   if (!mwv207_bo_trace_on())
+      return;
+   if (kind[0] == 'g' && kind[1] == 'e')
+      mwv207_bo_live += (long long)size;
+   else if (kind[0] == 'c')
+      mwv207_bo_live -= (long long)size;
+   fprintf(stderr, "[BOTRACE] %s size=%llu dom=%u flag=%#x live=%lld ra=%p\n", kind,
+           (unsigned long long)size, dom, flag, mwv207_bo_live, ra);
+   if (size >= 1048576)
+      fprintf(stderr, "[BOTRACE-RA] kind=%s off0=%td off1=%td off2=%td off3=%td\n", kind,
+              (char *)ra - (char *)mwv207_bo_trace,
+              (char *)__builtin_return_address(1) - (char *)mwv207_bo_trace,
+              (char *)__builtin_return_address(2) - (char *)mwv207_bo_trace,
+              (char *)__builtin_return_address(3) - (char *)mwv207_bo_trace);
+}
+
+static void
+mwv207_drm_bo_destroy(struct mwv207_winsys *ws,
+                      struct mwv207_bo *bo);
 
 static void
 mwv207_clean_up_buffer_managers(struct mwv207_winsys *ws)
@@ -56,6 +94,9 @@ mwv207_drm_bo_destroy(struct mwv207_winsys *ws,
                       struct mwv207_bo *bo)
 {
    struct drm_gem_close args;
+
+   mwv207_bo_trace("destroy", bo->base.base.size, 0, 0,
+                   __builtin_return_address(0));
 
    if(unlikely(ws->debug & 0x4))
       printf("%s bo handle %u size : %ld\n", __FUNCTION__, bo->handle, bo->base.base.size);
@@ -102,10 +143,13 @@ mwv207_bo_destroy_or_cache(void *winsys, struct pb_buffer *buf)
 {
    struct mwv207_bo *bo = mwv207_bo(&buf->base);
 
-   if (bo->u.real.use_reusable_pool)
+   if (bo->u.real.use_reusable_pool) {
+      mwv207_bo_trace("tocache", buf->base.size, 0, 0, __builtin_return_address(0));
       pb_cache_add_buffer(&bo->ws->bo_cache, &bo->u.real.cache_entry);
-   else
+   } else {
+      mwv207_bo_trace("close", buf->base.size, 0, 0, __builtin_return_address(0));
       mwv207_bo_destroy(bo->ws, &buf->base);
+   }
 }
 
 static const struct pb_vtbl mwv207_winsys_bo_vtbl = {
@@ -123,6 +167,8 @@ mwv207_drm_bo_create(struct mwv207_winsys *ws,
    struct mwv207_bo *bo = NULL;
    int err;
    int heap = mwv207_get_heap_index(domain, flag);
+
+   mwv207_bo_trace("req", size, domain, flag, __builtin_return_address(0));
 
    struct pb_slabs *last_slab = &ws->bo_slabs;
    unsigned max_slab_entry_size = 1 << (last_slab->min_order + last_slab->num_orders - 1);
@@ -150,6 +196,7 @@ mwv207_drm_bo_create(struct mwv207_winsys *ws,
       if (unlikely(ws->debug & 0x4))
          printf("%s suballoc bo handle %u size : %lu\n", __FUNCTION__, bo->handle, bo->base.base.size);
 
+      mwv207_bo_trace("slab", size, domain, flag, __builtin_return_address(0));
       return bo;
    }
 no_slab:
@@ -157,8 +204,10 @@ no_slab:
    if (flag & MWV207_FLAG_REUSE) {
       bo = (struct mwv207_bo*)
            pb_cache_reclaim_buffer(&ws->bo_cache, size, 0x1000, 0, heap);
-      if (bo)
+      if (bo) {
+         mwv207_bo_trace("reuse", size, domain, flag, __builtin_return_address(0));
          return bo;
+      }
    }
 
    bo = CALLOC_STRUCT(mwv207_bo);
@@ -206,6 +255,7 @@ no_slab:
       return NULL;
    }
 
+   mwv207_bo_trace("gem", size, domain, flag, __builtin_return_address(0));
    pb_cache_init_entry(&ws->bo_cache, &bo->u.real.cache_entry, &bo->base.base, heap);
 
    bo->base.base.placement = args.in.alignment;
@@ -584,8 +634,10 @@ void mwv207_bo_init_function(struct mwv207_winsys *ws)
    ws->bo_get_handle  = mwv207_drm_bo_get_handle;
    ws->bo_from_handle = mwv207_drm_bo_from_handle;
 
+   /* FIX(jm9100-oss): 缓存预算 2MB -> 32MB。1MB 的上传 BO 要能被复用得先留在
+    * 缓存里, 2MB 预算只够一两块, 等于没有复用。*/
    pb_cache_init(&ws->bo_cache, MWV207_MAX_CACHED_HEAPS,
-                 500000, 2.0f, 0, 0x200000,
+                 500000, 2.0f, 0, 0x2000000,
                  offsetof(struct mwv207_bo, u.real.cache_entry), NULL,
                  mwv207_bo_destroy, mwv207_bo_can_reclaim);
 
