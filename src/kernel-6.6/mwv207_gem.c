@@ -37,6 +37,26 @@ module_param(gtt_spill_mb, uint, 0644);
 MODULE_PARM_DESC(gtt_spill_mb,
 		"TT(GTT) usage in MiB above which new GTT BOs prefer VRAM (0=disable)");
 
+/* FIX(jm9100-oss): 把 BO 强行迁到 GTT(系统内存)再 validate。成功返回 0。
+ * 用于 fault 路径在 VRAM 换不出页时兜底, 避免直接 SIGBUS 杀掉客户端。 */
+static int mwv207_gem_force_gtt(struct ttm_buffer_object *bo)
+{
+	struct ttm_operation_ctx ctx = {
+		.interruptible = true,
+		.no_wait_gpu = false,
+	};
+	struct mwv207_bo *jbo;
+
+	if (!bo || !bo->resource || bo->resource->mem_type == TTM_PL_TT)
+		return -EALREADY;
+	jbo = mwv207_bo_from_gem(&bo->base);
+	if (!jbo)
+		return -EINVAL;
+
+	mwv207_bo_placement_from_domain(jbo, 0x2, false);
+	return ttm_bo_validate(bo, &jbo->placement, &ctx);
+}
+
 static vm_fault_t mwv207_gem_fault(struct vm_fault *vmf)
 {
 	struct ttm_buffer_object *bo = vmf->vma->vm_private_data;
@@ -58,11 +78,22 @@ static vm_fault_t mwv207_gem_fault(struct vm_fault *vmf)
 	 * 这里把 errno 正确转换成 vm_fault_t。 */
 	err = mwv207_bo_fault_reserve_notify(bo);
 	if (err) {
-		ret = VM_FAULT_SIGBUS;
-		goto unlock_resv;
+		/* FIX(jm9100-oss): 显存/GTT 双双吃紧时 reserve_notify 换不出页。
+		 * 先强行把 BO 迁到 GTT(系统内存)再继续, 而不是立刻 SIGBUS ——
+		 * 2026-12-18 16:31 实测这条路径直接让整个 Xorg 收总线错误、
+		 * 桌面会话跟着重启。 */
+		if (err != -ERESTARTSYS)
+			err = mwv207_gem_force_gtt(bo);
+		if (err) {
+			ret = VM_FAULT_SIGBUS;
+			goto unlock_resv;
+		}
 	}
 
 	ret = ttm_bo_vm_fault_reserved(vmf, vmf->vma->vm_page_prot, TTM_BO_VM_NUM_PREFAULT);
+	if (ret == VM_FAULT_SIGBUS && !mwv207_gem_force_gtt(bo))
+		ret = ttm_bo_vm_fault_reserved(vmf, vmf->vma->vm_page_prot,
+					       TTM_BO_VM_NUM_PREFAULT);
 	if (ret == VM_FAULT_RETRY && !(vmf->flags & FAULT_FLAG_RETRY_NOWAIT))
 		return ret;
 

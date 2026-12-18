@@ -380,9 +380,23 @@ mwv207_shader_arena_reserve(struct mwv207_context *ctx,
    while (size < need)
       size *= 2;
 
-   nbo = ws->bo_create(ws, size, MWV207_DOMAIN_VRAM, MWV207_FLAG_CPU_ACCESS);
-   if (!nbo)
-      nbo = ws->bo_create(ws, size, MWV207_DOMAIN_GTT, MWV207_FLAG_CPU_ACCESS);
+   /* FIX(jm9100-oss): arena 优先放 GTT(系统内存)。着色器代码总共几 MB,
+    * 而 VRAM 一旦被大量纹理占满, TTM 在页错误里换不出页会直接给客户端发
+    * SIGBUS(2026-12-18 16:31 实测: Xorg 链接着色器时整个桌面会话崩)。
+    * 放 GTT 后该 BO 的背页来自系统内存, 不受 VRAM 耗尽影响。
+    * MWV207_SHADER_ARENA=vram 可回退旧行为, 便于做性能 A/B。 */
+   {
+      const char *hint = getenv("MWV207_SHADER_ARENA");
+      bool prefer_gtt = !(hint && hint[0] == 'v');
+
+      nbo = ws->bo_create(ws, size,
+                          prefer_gtt ? MWV207_DOMAIN_GTT : MWV207_DOMAIN_VRAM,
+                          MWV207_FLAG_CPU_ACCESS);
+      if (!nbo)
+         nbo = ws->bo_create(ws, size,
+                             prefer_gtt ? MWV207_DOMAIN_VRAM : MWV207_DOMAIN_GTT,
+                             MWV207_FLAG_CPU_ACCESS);
+   }
    if (!nbo) {
       if (!warned) {
          warned = true;

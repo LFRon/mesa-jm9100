@@ -48,17 +48,33 @@
   "text": ": PureLive 交互(proactive)分流阈值。 本机 DMA32 zone 不存在、GPU 只有 32 位 PTE、无 IOMMU, GTT(TT) 物理 硬顶 ~1.8GB。TT 填满后每次新分配都先撞 TT, TTM 用 GFP_DMA 在 ZONE_DMA 见底时 direct reclaim 自旋 -> 交互卡顿(打开设置页卡死)。 VRAM 是独立 ~2GB 池。TT 用量超过该阈值(MiB)时, 新 GTT BO 直接把 VRAM 放进 placeme"
  },
  {
+  "id": "FIX-df16fb90",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 40,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 把 BO 强行迁到 GTT(系统内存)再 validate。成功返回 0。 用于 fault 路径在 VRAM 换不出页时兜底, 避免直接 SIGBUS 杀掉客户端。"
+ },
+ {
   "id": "FIX-141cbcbb",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 50,
+  "line": 70,
   "module": "kmd",
   "category": "hang",
   "text": ": 交互卡死修复 —— mwv207_bo_fault_reserve_notify() 返回的是 int errno（可能是负值，如 -ENOMEM）。原代码把它的返回值 直接赋给 vm_fault_t（unsigned int）并 return，负值会变成 0xFFFFFFF4 之类，其中含 VM_FAULT_COMPLETED(0x4000) 位。 mm 核心看到 VM_FAULT_COMPLETED 会认为 fault handler 已经自己释放了 mmap_loc"
  },
  {
+  "id": "FIX-063b3939",
+  "path": "src/kernel-6.6/mwv207_gem.c",
+  "line": 81,
+  "module": "kmd",
+  "category": "memory",
+  "text": ": 显存/GTT 双双吃紧时 reserve_notify 换不出页。 先强行把 BO 迁到 GTT(系统内存)再继续, 而不是立刻 SIGBUS —— 2026-12-18 16:31 实测这条路径直接让整个 Xorg 收总线错误、 桌面会话跟着重启。"
+ },
+ {
   "id": "FIX-8ee291aa",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 124,
+  "line": 155,
   "module": "kmd",
   "category": "hang",
   "text": ": proactive 分流 —— TT 高水位时让新 GTT BO 直接 优先 VRAM, 避免先撞满的 TT 触发 GFP_DMA direct reclaim 自旋。 读 TT usage 的方式与 mem_info_gtt_used_show() 一致(注意 6.6 的 ttm_resource_manager_usage() 返回字节数, 不要乘 PAGE_SIZE)。"
@@ -66,7 +82,7 @@
  {
   "id": "FIX-c4e505f9",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 145,
+  "line": 176,
   "module": "kmd",
   "category": "hang",
   "text": ": DMA 压力驱动的 proactive 分流。TT 用量阈值(gtt_spill_mb) 只是间接指标；真正决定\"会不会自旋\"的是低 4GB 页还剩多少。这里直接以 实时余量为判据：DMA 页已紧张且请求的是 GTT，就把 VRAM 放到 placement 首位(TTM 按 VRAM->TT->SYSTEM 顺序落位)，让 BO 直接落全 VRAM(bit2)， 完全不碰 DMA 页，也就没有 reclaim 自旋。 只对不需要 CPU 访问(未置 bit0)的 BO "
@@ -74,7 +90,7 @@
  {
   "id": "FIX-6e95a6fa",
   "path": "src/kernel-6.6/mwv207_gem.c",
-  "line": 159,
+  "line": 190,
   "module": "kmd",
   "category": "memory",
   "text": ": PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高 dma32_pages_limit 也无效。VRAM 是独立的 ~2GB 池且几乎全空, 分配失败时把 VRAM(0x2) 加进 placement 再试一次, 让 TTM 优先落 VRAM(BAR2 256M"
@@ -616,9 +632,17 @@
   "text": ": 着色器二进制 arena 的容量管理。 旧实现只在首次分配时申请 max(code_size*4*16, 2MB)，之后每个新变体都直接 往 state->bo_offset 处 memcpy，而\"是否越界\"的判断写在 memcpy 之后(只打一次 警告)。变体数一旦超过容量，下一次 memcpy 就写到 BO 映射之外，ARM 上访问 无背页的显存映射即 SIGBUS —— 实测 Xorg(glamor) 链接着色器时整个 X server abort，桌面会话一起重启"
  },
  {
+  "id": "FIX-27631287",
+  "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
+  "line": 383,
+  "module": "umd/nir",
+  "category": "memory",
+  "text": ": arena 优先放 GTT(系统内存)。着色器代码总共几 MB, 而 VRAM 一旦被大量纹理占满, TTM 在页错误里换不出页会直接给客户端发 SIGBUS(2026-12-18 16:31 实测: Xorg 链接着色器时整个桌面会话崩)。 放 GTT 后该 BO 的背页来自系统内存, 不受 VRAM 耗尽影响。 MWV207_SHADER_ARENA=vram 可回退旧行为, 便于做性能 A/B。"
+ },
+ {
   "id": "FIX-cbcc4107",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 483,
+  "line": 497,
   "module": "umd/nir",
   "category": "compiler",
   "text": ": 同一个 struct mwv207_shader 会被重编译多次 —— 采样器视图 / 帧缓冲变化命中新的 shader key 时，mwv207_set_current_shader() 会再调一次 mwv207_compile_shader()。而 infile/outfile/link 这三份\"本次编译产物\"挂在 shader 上（不在本次编译上下文 c 里），填充时用的是 sf->num_reg = MAX2(sf->num_reg, idx + 1) / sf-"
@@ -626,7 +650,7 @@
  {
   "id": "FIX-b26e4dd4",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 506,
+  "line": 520,
   "module": "umd/nir",
   "category": "compiler",
   "text": "/"
@@ -634,7 +658,7 @@
  {
   "id": "FIX-01da785c",
   "path": "src/mwv207-umd/drivers/mwv207/nir/mwv207_compiler.c",
-  "line": 754,
+  "line": 768,
   "module": "umd/nir",
   "category": "compiler",
   "text": ": 本函数是完整的 varying 匹配/链接过程, 走到这里即链接成功。 原来恒 return false, 而所有调用者 (mwv207_shader.c:322/450/579) 都不检查 返回值, 一旦未来有人检查就会把成功当失败。语义化返回 true。"
