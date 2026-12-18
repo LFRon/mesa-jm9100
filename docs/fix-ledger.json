@@ -160,17 +160,17 @@
   "text": ": 现场开关。默认 1=启用自旋闸门; 0 可整体回退到旧行为, 便于 A/B 定位\"打开游戏后卡屏\"是否与闸门相关: sudo sh -c 'echo 0 > /sys/module/mwv207/parameters/dma_gate'"
  },
  {
-  "id": "FIX-306bb5d8",
+  "id": "FIX-57df140e",
   "path": "src/kernel-6.6/mwv207_ttm.c",
   "line": 194,
   "module": "kmd",
   "category": "hang",
-  "text": ": 原来用 \"free < need + margin\" 判定, 等于要求整个 ZONE_DMA 的余量必须能一次装下本请求 —— 本机 ZONE_DMA 很小, 于是 4MB/8MB 的单块分配永远被判\"缺页\", 直接 -ENOMEM: Mesa 的 4MB 上传 ring 因此永远建不出来(实测每秒数万次 failed to create bo), 顶点 上传路径空转。真正的目的是\"别在见底时进 direct reclaim 自旋\", 而 ttm_pool_alloc 已"
+  "text": ": 这道\"水位门槛\"必须整个关掉。实测本机 ZONE_DMA 与 ZONE_DMA32 的 NR_FREE_PAGES 常年为 0(内存全在 Normal 区), 于是任何 \"free < need+margin\" / \"free < margin\" 形式的判断都会把 TT 分配永久 判死: 每秒数千次 \"failed to create bo, size: 0x100000, domain: 0x1\", mem_info_gtt_used 恒为 0, 游戏完全跑不动。 防止"
  },
  {
   "id": "FIX-b0024833",
   "path": "src/kernel-6.6/mwv207_ttm.c",
-  "line": 211,
+  "line": 214,
   "module": "kmd",
   "category": "hang",
   "text": ": 交互卡顿修复 —— 本机 DMA32 zone 不存在，GTT 硬顶 约 1.8GB（32 位 PTE 决定）。ZONE_DMA 见底时 TTM 默认的 GFP 带 __GFP_DIRECT_RECLAIM，会在同步路径里自旋几十秒（表现为主页面卡顿、 io.flutter.rast 100% CPU）。这里让页分配在少数几次重试后快速失败， 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取 ctx->g"
@@ -178,7 +178,7 @@
  {
   "id": "FIX-58c6f0a3",
   "path": "src/kernel-6.6/mwv207_ttm.c",
-  "line": 219,
+  "line": 222,
   "module": "kmd",
   "category": "hang",
   "text": ": 防 direct-reclaim 自旋闸门。DMA 页余量不足时直接 返回 -ENOMEM，绝不进入分配器的 reclaim 路径（那会自旋数十秒并让 Xorg 卡死整屏）。注意 VRAM manager 的 use_tt=false，落 VRAM 的 BO 根本不会走 populate（见 ttm_bo_handle_move_mem），所以这个闸门不会 拦住 VRAM 兜底；只有真正需要低 4GB 页的 TT/SYSTEM 落位才会到这里。 gem_create 已在"

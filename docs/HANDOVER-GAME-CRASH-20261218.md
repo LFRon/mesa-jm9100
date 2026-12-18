@@ -79,3 +79,21 @@ low watermark DMA=1571 页。所以 `mwv207_dma_pages_short()` 任何
    定位未释放引用来自 CS(`mwv207_drm_cs.c` add_bo/destroy) 还是 transfer
    (`mwv207_transfer_map` 的 staging)——嫌疑：驱动从不调用 `u_upload_unmap()`
    （Mesa 24.1.2 `u_upload_mgr.h:91` 仍有该 API），以及 CS 侧 ref 配对。
+
+## 结论（第三轮，2026-12-18 18:50–18:58，重启到 ED8425CF7C9C62466EE00B6 后）
+
+**"GTT 泄漏"不存在，是坏门槛造成的假象。** 门槛关闭后：
+
+| 场景 | VRAM | GTT | 结果 |
+|---|---|---|---|
+| 游戏 150s（`tools/test-game-load.sh 150`） | 278–283MB 全程平稳 | 531→1105MB 后**连续 130s 一条直线** | fails=0 crash=0 |
+| 三轮"跑 30s→退出→静置 5s"基线 | 227→270MB 后稳定 | **377→378→378→378MB，零累积** | 无泄漏 |
+
+- 之前的 "GTT 35MB/s 线性涨" 全部来自 `mwv207_dma_pages_short()` 恒真导致的
+  **分配失败→重试→再造 BO** 的重试风暴，而非引用泄漏。门槛一关，曲线立刻平。
+- 游戏运行期的 1.0–1.7GB GTT 是该负载的**工作集**（含 1MB 上传环 + 管线），
+  进程退出后回落到固定基线（~378MB，其中大部分是 Xorg）。
+
+交付状态（均已生效）：KMD `ED8425CF7C9C62466EE00B6`（submit_vram_pct=90、
+gtt_spill_mb=1200、dma_gate 已失效化）+ UMD payload-70。
+回归脚本：`tools/test-game-load.sh [秒数] [--trace]`（随仓库保存，重启不丢）。
