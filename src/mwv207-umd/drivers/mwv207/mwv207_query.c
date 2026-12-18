@@ -48,7 +48,22 @@ mwv207_create_query(struct pipe_context *pctx,
       MWV207_DOMAIN_VRAM, MWV207_FLAG_CPU_ACCESS);
    query->query_id = 0;
 
+   /* FIX(jm9100-oss): 显存/DMA 页耗尽时 bo_create 会返回 NULL, 原来直接
+    * bo_map(NULL) + memset(NULL) 必崩。这里释放并返回 NULL, 由上层降级。 */
+   if (!query->bo || !query->tfb) {
+      ctx->ws->bo_reference(ctx->ws, &query->bo, NULL);
+      ctx->ws->bo_reference(ctx->ws, &query->tfb, NULL);
+      FREE(query);
+      return NULL;
+   }
+
    void *data = ctx->ws->bo_map(ctx->ws, query->bo);
+   if (!data) {
+      ctx->ws->bo_reference(ctx->ws, &query->bo, NULL);
+      ctx->ws->bo_reference(ctx->ws, &query->tfb, NULL);
+      FREE(query);
+      return NULL;
+   }
    memset(data, 0, 64*100);
    ctx->ws->bo_unmap(ctx->ws, query->bo);
 

@@ -1,15 +1,15 @@
 # FIX 台账（我们带进 vendor 代码的改动登记）
 
-共 **118** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
+共 **127** 处 `FIX(jm9100-oss)` 标记。ID 由「相对路径+正文」哈希得出，行号漂移不改 ID。
 
 ## 按模块
 
 | 模块 | 处数 |
 |---|---:|
-| `umd/gallium` | 53 |
+| `umd/gallium` | 57 |
 | `umd/video-codec` | 24 |
+| `kmd` | 17 |
 | `umd/nir` | 15 |
-| `kmd` | 12 |
 | `umd/winsys` | 10 |
 | `tools/build-umd.sh` | 3 |
 | `tools/fix-ledger.py` | 1 |
@@ -18,10 +18,10 @@
 
 | 类别 | 处数 |
 |---|---:|
+| memory | 32 |
 | other | 31 |
-| memory | 27 |
 | format | 19 |
-| hang | 9 |
+| hang | 13 |
 | capability | 8 |
 | compiler | 8 |
 | sync | 7 |
@@ -41,10 +41,15 @@
 | `FIX-cc57ab07` | kmd | `src/kernel-6.6/mwv207_gem.c:27` | hang | : PureLive 交互(proactive)分流阈值。 本机 DMA32 zone 不存在、GPU 只有 32 位 PTE、无 IOMMU, GTT(TT) 物理 硬顶 ~1.8GB。TT 填满后每次新分配都先撞 TT, TTM 用 GFP_DMA 在 ZONE_DMA 见底时 direct reclaim 自旋 -> 交互卡顿(打开设置页卡死)。 VRAM 是独立 ~2GB 池。TT 用量超过该阈值(MiB)时, 新 GTT BO 直接把 VRAM 放进 placeme |
 | `FIX-141cbcbb` | kmd | `src/kernel-6.6/mwv207_gem.c:50` | hang | : 交互卡死修复 —— mwv207_bo_fault_reserve_notify() 返回的是 int errno（可能是负值，如 -ENOMEM）。原代码把它的返回值 直接赋给 vm_fault_t（unsigned int）并 return，负值会变成 0xFFFFFFF4 之类，其中含 VM_FAULT_COMPLETED(0x4000) 位。 mm 核心看到 VM_FAULT_COMPLETED 会认为 fault handler 已经自己释放了 mmap_loc |
 | `FIX-8ee291aa` | kmd | `src/kernel-6.6/mwv207_gem.c:124` | hang | : proactive 分流 —— TT 高水位时让新 GTT BO 直接 优先 VRAM, 避免先撞满的 TT 触发 GFP_DMA direct reclaim 自旋。 读 TT usage 的方式与 mem_info_gtt_used_show() 一致(注意 6.6 的 ttm_resource_manager_usage() 返回字节数, 不要乘 PAGE_SIZE)。 |
-| `FIX-6e95a6fa` | kmd | `src/kernel-6.6/mwv207_gem.c:144` | memory | : PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高 dma32_pages_limit 也无效。VRAM 是独立的 ~2GB 池且几乎全空, 分配失败时把 VRAM(0x2) 加进 placement 再试一次, 让 TTM 优先落 VRAM(BAR2 256M |
+| `FIX-c4e505f9` | kmd | `src/kernel-6.6/mwv207_gem.c:145` | hang | : DMA 压力驱动的 proactive 分流。TT 用量阈值(gtt_spill_mb) 只是间接指标；真正决定"会不会自旋"的是低 4GB 页还剩多少。这里直接以 实时余量为判据：DMA 页已紧张且请求的是 GTT，就把 VRAM 放到 placement 首位(TTM 按 VRAM->TT->SYSTEM 顺序落位)，让 BO 直接落全 VRAM(bit2)， 完全不碰 DMA 页，也就没有 reclaim 自旋。 只对不需要 CPU 访问(未置 bit0)的 BO  |
+| `FIX-6e95a6fa` | kmd | `src/kernel-6.6/mwv207_gem.c:159` | memory | : PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高 dma32_pages_limit 也无效。VRAM 是独立的 ~2GB 池且几乎全空, 分配失败时把 VRAM(0x2) 加进 placement 再试一次, 让 TTM 优先落 VRAM(BAR2 256M |
 | `FIX-2bfa3595` | kmd | `src/kernel-6.6/mwv207_pipe_dec.c:196` | sync | : 厂商 KMD 的 DecFlushRegs 在写 DEC_E(0x004) 之前读一次 iatubar 的 JMD_REG_TEST(0x9B0160)，那是 PCIe posted-write 的刷新屏障 —— 读另一个 BAR 才会把挂在总线上的写事务真正推下去。 只读本窗口的 0x4（mmio bar）不等价： 同一个 BAR 的读不保证冲刷前序写。 缺这个屏障时 CLK_GATE(0x008) 可能还在 总线上，芯片在时钟未开时就收到 DEC_E， JPEG 首帧 |
 | `FIX-c48cc18f` | kmd | `src/kernel-6.6/mwv207_pipe_dma.c:675` | format | : 对齐粒度做成可调，便于 A/B。 lite 机型原为 32（burst=5），但该机 PCIe 为 Gen3 x8(7.88GB/s)， 实测 DMA 仅 2.7GB/s，离链路很远，对齐/burst 可能是限制因素。 |
-| `FIX-b0024833` | kmd | `src/kernel-6.6/mwv207_ttm.c:162` | hang | : 交互卡顿修复 —— 本机 DMA32 zone 不存在，GTT 硬顶 约 1.8GB（32 位 PTE 决定）。ZONE_DMA 见底时 TTM 默认的 GFP 带 __GFP_DIRECT_RECLAIM，会在同步路径里自旋几十秒（表现为主页面卡顿、 io.flutter.rast 100% CPU）。这里让页分配在少数几次重试后快速失败， 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取 ctx->g |
+| `FIX-e3c532ac` | kmd | `src/kernel-6.6/mwv207_ttm.c:157` | hang | : 低 4GB(DMA)页余量探测。 本机 GPU 只有 32 位 PTE、无 IOMMU，GTT/TT 的页只能取自 ZONE_DMA (DMA32 zone managed=0)。该池见底时 TTM 的 dma_alloc_attrs() 会在 __dma_direct_alloc_pages -> shrink_many 里做 direct reclaim 自旋数十秒， 表现为 Xorg / io.flutter.rast 卡在 ioctl 不返回、整屏冻结 (2026 |
+| `FIX-8b84ecc2` | kmd | `src/kernel-6.6/mwv207_ttm.c:167` | hang | : 现场开关。默认 1=启用自旋闸门; 0 可整体回退到旧行为, 便于 A/B 定位"打开游戏后卡屏"是否与闸门相关: sudo sh -c 'echo 0 > /sys/module/mwv207/parameters/dma_gate' |
+| `FIX-b0024833` | kmd | `src/kernel-6.6/mwv207_ttm.c:203` | hang | : 交互卡顿修复 —— 本机 DMA32 zone 不存在，GTT 硬顶 约 1.8GB（32 位 PTE 决定）。ZONE_DMA 见底时 TTM 默认的 GFP 带 __GFP_DIRECT_RECLAIM，会在同步路径里自旋几十秒（表现为主页面卡顿、 io.flutter.rast 100% CPU）。这里让页分配在少数几次重试后快速失败， 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取 ctx->g |
+| `FIX-58c6f0a3` | kmd | `src/kernel-6.6/mwv207_ttm.c:211` | hang | : 防 direct-reclaim 自旋闸门。DMA 页余量不足时直接 返回 -ENOMEM，绝不进入分配器的 reclaim 路径（那会自旋数十秒并让 Xorg 卡死整屏）。注意 VRAM manager 的 use_tt=false，落 VRAM 的 BO 根本不会走 populate（见 ttm_bo_handle_move_mem），所以这个闸门不会 拦住 VRAM 兜底；只有真正需要低 4GB 页的 TT/SYSTEM 落位才会到这里。 gem_create 已在 |
+| `FIX-e5586ea1` | kmd | `src/kernel-6.6/mwv207_ttm.h:25` | memory | : 低 4GB(DMA)页余量探测，见 mwv207_ttm.c |
 | `FIX-3787ad47` | umd/gallium | `src/mwv207-umd/drivers/mwv207/include/mwv207_context.h:171` | capability | : E2 —— 绘制序号必须跟着 context 走。 原来 mwv207_config_draw() 里写的是函数内 static uint32_t draw_count， 被所有 context 共享：多 context（应用多线程 + 驱动内部 blit/query context）时序号会互相串，且每帧递增无上限。硬件侧 0xE27 (MWV207REG_DRAW_ID) 是 32 位自由计数器，语义上就是"这次绘制是第几次"， 每个 context 各自计数即可。 |
 | `FIX-d132fc14` | umd/gallium | `src/mwv207-umd/drivers/mwv207/include/mwv207_context.h:185` | other | / |
 | `FIX-08eb636e` | umd/gallium | `src/mwv207-umd/drivers/mwv207/include/mwv207_context.h:190` | other | : 双源混合在硬件上没有 SRC1 因子(见 mwv207_blend.c 的 alpha_func[] 表), 只能把混合降级进片元着色器, 而 lower_dual 会把 因子/方程/blend color 直接烘焙进二进制。因此这些内容也必须进缓存键, 否则先编译出来的那一份会被后面的不同混合状态复用 -> 颜色全错 (火狐 LCD 文字被彩色竖条覆盖的根因)。 |
@@ -73,22 +78,26 @@
 | `FIX-d32fe882` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_format.c:144` | format | 2026-11-03: the 16-bit normalized sampler codes 0x32-0x36 (RGBA16_UNORM/SNORM, RG16_UNORM/SNORM, R16_SNORM) decode to zero on the 0x1F76 GPU: forcing the working R16_FLOAT texture to code 0x36 still samples 0, while the same texture with co |
 | `FIX-eefaa4e3` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_format.c:222` | format | : TX_CONFIG2 INTEGER_SIGN_EXTENSION (bits 19:18) only applies to PURE INTEGER textures (SIGNED8/SIGNED16). The old test fired on SNORM formats too, which set SIGNED16 on e.g. R16_SNORM/RG16_SNORM and made the sampler return 0 for them. Keep |
 | `FIX-1fabc0f4` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_format.c:467` | format | : 16-bit normalized formats for the BLT/image-layout space. mwv207_get_image_info() takes the resource's image format from mwv207_get_blit_desc(), NOT from texture_infos[]. Without entries here the fallback guesses by block size and lands o |
-| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:254` | other | / |
-| `FIX-0c15811a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:294` | capability | : E7 —— 这几类查询的 begin_query 只 break、不发射任何 寄存器（硬件侧没有对应的计数器），所以这里根本拿不到数据。 原实现落到 default 的 unreachable()，release 构建下 unreachable 是 __builtin_unreachable()，等于把"不支持"变成未定义行为 —— 一旦应用真的用 GL_ARB_pipeline_statistics_query，就是随机崩溃。 正确做法是按 Gallium 契约返回 f |
-| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:330` | other | / |
-| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:420` | other | / |
+| `FIX-7ee754f0` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:51` | memory | : 显存/DMA 页耗尽时 bo_create 会返回 NULL, 原来直接 bo_map(NULL) + memset(NULL) 必崩。这里释放并返回 NULL, 由上层降级。 |
+| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:269` | other | / |
+| `FIX-0c15811a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:309` | capability | : E7 —— 这几类查询的 begin_query 只 break、不发射任何 寄存器（硬件侧没有对应的计数器），所以这里根本拿不到数据。 原实现落到 default 的 unreachable()，release 构建下 unreachable 是 __builtin_unreachable()，等于把"不支持"变成未定义行为 —— 一旦应用真的用 GL_ARB_pipeline_statistics_query，就是随机崩溃。 正确做法是按 Gallium 契约返回 f |
+| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:345` | other | / |
+| `FIX-a52400dd` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_query.c:435` | other | / |
 | `FIX-cde41f9a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:66` | format | : the 16-bit normalized formats must stay LINEAR. mwv207_transfer_map()/unmap() move texel data through a linear staging resource and copy it into the tiled resource with a 2D blit (mwv207_blit_resource_box()). For these formats the blit do |
 | `FIX-869d917f` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:158` | memory | : 平铺元数据 BO 也可能分配失败; 原来紧接着就 bo_map(tile->bo) 解引用 bo->logical, 同样是段错误来源。失败时 返回错误, 让 mwv207_set_miptree 把资源降级成线性模式。 |
 | `FIX-72a54308` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:384` | hang | : BO 创建失败绝不能返回一个 bo==NULL 的 resource。 原来这里直接 return &res->base, 上层拿到后第一次 bo_map(ctx->ws, res->bo) 会 deref bo->logical, 直接段错误 —— 表现就是应用只打一行 "failed to create bo" 然后窗口无声消失(用户反馈的 PureLive 卡死)。 对照 vendor 22.3.7 的写法: 释放并报告失败, 让 Mesa 走常规 error pa |
-| `FIX-06f85c49` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:666` | memory | : P6 —— 缓冲区写入（glBufferSubData / 映射写）必须 等 GPU 吃完该 BO。WebRender 每帧往 UBO 里写大量"每 draw 的变换矩阵"， 如果上一批命令还在流水线里，CPU 的新写入会让在途 draw 用上新矩阵， 表现为某一批图元被缩放/平移到别处（Firefox 标签栏出现"微缩 chrome"）。 只在纯写时等待：读路径本身已有 valid_buffer_range 判断。 |
-| `FIX-0baf9406` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:671` | memory | : N19 —— PERSISTENT/UNSYNCHRONIZED 的写映射由调用者自己 负责顺序：Mesa 的常量/顶点上传用的是 1 MB 环形缓冲，每次 map 的区间都不同 （实测 box.x 每次递增 24 B），环形推进本身避免了与在途 GPU 读写冲突。 此前这里按 valid_buffer_range 相交就强制提交 + 无限等待，导致 client-array 形态每 draw 2 次 ioctl、26–44 µs/draw（VBO 形态只要 0.5 µs |
-| `FIX-113ea5f1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:978` | memory | : 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18 |
-| `FIX-7e313b4a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:265` | memory | : 128 位纹理拆分用 16 字节向量读写。 原实现每个纹素做 4 次 u32 读 + 4 次 u32 写，而这三个 BO 都是 未缓存(WC)的显存映射 —— 逐标量访问在 ARM 上是 ~50MB/s 量级， 实测 1024x20 的一张 GPU cache 纹理要 11ms，火狐 14 秒里 split 2460 次共吃掉 5.4 秒 CPU。改用 uint4 载入 + 两个 uint2 写出， 每纹素访问次数由 8 降到 3，实测提速约 2.5 倍。 |
-| `FIX-347d7cf5` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:278` | memory | : 逐行用 cache 中转做大块顺序读写。 三个 BO 的都是未缓存(WC)显存映射：对 WC 内存做逐 8 字节散写 实测只有 ~100MB/s（1024x20 一张 6.7ms）。改成 1 次顺序读整行 -> 在普通内存里拆成 rg/ba 两行 -> 2 次顺序写整行 全部是满 cache line 的顺序访问。 |
-| `FIX-54b18bc7` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:365` | memory | : 同 split —— 逐标量散写 WC 显存只有 ~100MB/s。 改为「整行读 rg / 整行读 ba -> 在普通内存里做 tile 置换 -> 整行写回」。 |
-| `FIX-e21e2ab3` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1005` | other | : 采样器状态变了才递增代数（z32_shadow 判定依赖它） |
-| `FIX-bd2017b2` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1085` | format | : 这里原来先把全局 ctx->info.tex_128bit 清成 false，再按本次 绑定的视图置位 —— 于是"最后绑定的那个 stage"说了算。实际顺序是顶点着色器 先绑、片元着色器后绑，VS 编译时看到的是 tex_128bit=0 → 永远不做 128 位取样 拆分，RGBA32F 的 texelFetch 在 VS 里只回 64 位（z/w 丢成 (0,1)）。 改为不在入口清零，循环结束后跨所有 stage 重算。 |
-| `FIX-1301838d` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1123` | other | : 跨 stage 重算 —— 只要任何一个 stage 还绑着 128 位视图， 各 stage 的着色器就必须保留 128 位取样拆分（tex_record 保证只有真正绑了 128 位视图的槽会被拆）。 |
+| `FIX-7efd4126` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:640` | memory | : bo_map 失败(NULL)时统一释放 transfer 并返回 NULL。 2026-12-18 13:12 的 Xorg SIGSEGV 就是因为这里没判空: VRAM/DMA 分配失败后 bo_map 返回 NULL, 代码继续做 (uint8_t *)NULL + offset, 随后 util_copy_box (u_surface.c:77) 解引用 -> 崩在 mwv207_dri.so 偏移 0x62c7e4。 干净地返回 NULL 时 Mesa 会走  |
+| `FIX-06f85c49` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:685` | memory | : P6 —— 缓冲区写入（glBufferSubData / 映射写）必须 等 GPU 吃完该 BO。WebRender 每帧往 UBO 里写大量"每 draw 的变换矩阵"， 如果上一批命令还在流水线里，CPU 的新写入会让在途 draw 用上新矩阵， 表现为某一批图元被缩放/平移到别处（Firefox 标签栏出现"微缩 chrome"）。 只在纯写时等待：读路径本身已有 valid_buffer_range 判断。 |
+| `FIX-0baf9406` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:690` | memory | : N19 —— PERSISTENT/UNSYNCHRONIZED 的写映射由调用者自己 负责顺序：Mesa 的常量/顶点上传用的是 1 MB 环形缓冲，每次 map 的区间都不同 （实测 box.x 每次递增 24 B），环形推进本身避免了与在途 GPU 读写冲突。 此前这里按 valid_buffer_range 相交就强制提交 + 无限等待，导致 client-array 形态每 draw 2 次 ioctl、26–44 µs/draw（VBO 形态只要 0.5 µs |
+| `FIX-113ea5f1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_resource.c:1005` | memory | : 这个早退分支原来从不释放 trans->staging_res。 回读 DMA 路径(pdma)在 packing 时设置了 fast_buf, unmap 走这里 只 free(fast_buf) 就 return, pdma 的 pipe_resource 引用泄漏 —— 每次 >=256KB 的 glReadPixels 泄漏一个 7.6MB GTT BO。BO-live 探针 实测 [6MB..8MB) create=548 destroy=366 live=18 |
+| `FIX-bbce32d1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:258` | memory | : 分配失败时 bo_map 可能返回 NULL, 直接解引用会崩。 |
+| `FIX-7e313b4a` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:268` | memory | : 128 位纹理拆分用 16 字节向量读写。 原实现每个纹素做 4 次 u32 读 + 4 次 u32 写，而这三个 BO 都是 未缓存(WC)的显存映射 —— 逐标量访问在 ARM 上是 ~50MB/s 量级， 实测 1024x20 的一张 GPU cache 纹理要 11ms，火狐 14 秒里 split 2460 次共吃掉 5.4 秒 CPU。改用 uint4 载入 + 两个 uint2 写出， 每纹素访问次数由 8 降到 3，实测提速约 2.5 倍。 |
+| `FIX-347d7cf5` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:281` | memory | : 逐行用 cache 中转做大块顺序读写。 三个 BO 的都是未缓存(WC)显存映射：对 WC 内存做逐 8 字节散写 实测只有 ~100MB/s（1024x20 一张 6.7ms）。改成 1 次顺序读整行 -> 在普通内存里拆成 rg/ba 两行 -> 2 次顺序写整行 全部是满 cache line 的顺序访问。 |
+| `FIX-bbce32d1` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:358` | memory | : 分配失败时 bo_map 可能返回 NULL, 直接解引用会崩。 |
+| `FIX-54b18bc7` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:371` | memory | : 同 split —— 逐标量散写 WC 显存只有 ~100MB/s。 改为「整行读 rg / 整行读 ba -> 在普通内存里做 tile 置换 -> 整行写回」。 |
+| `FIX-e21e2ab3` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1011` | other | : 采样器状态变了才递增代数（z32_shadow 判定依赖它） |
+| `FIX-bd2017b2` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1091` | format | : 这里原来先把全局 ctx->info.tex_128bit 清成 false，再按本次 绑定的视图置位 —— 于是"最后绑定的那个 stage"说了算。实际顺序是顶点着色器 先绑、片元着色器后绑，VS 编译时看到的是 tex_128bit=0 → 永远不做 128 位取样 拆分，RGBA32F 的 texelFetch 在 VS 里只回 64 位（z/w 丢成 (0,1)）。 改为不在入口清零，循环结束后跨所有 stage 重算。 |
+| `FIX-1301838d` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_sampler.c:1129` | other | : 跨 stage 重算 —— 只要任何一个 stage 还绑着 128 位视图， 各 stage 的着色器就必须保留 128 位取样拆分（tex_record 保证只有真正绑了 128 位视图的槽会被拆）。 |
 | `FIX-af7510f2` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_screen.c:49` | memory | : 取真实显存大小(MB)。 1) DRM_IOCTL_MWV207_INFO op=1 key=DRM_MWV207_VRAM_SIZE_MB —— KMD 在 probe 时把 mwv207_vram_size() 从寄存器 0x9b0190 解出的值写入 info db; 2) 老 KMD 没有该 key: 读 sysfs mem_info_vram_total (同一寄存器值); 3) 都拿不到才用 2048 (JM9100 常见配置)。 |
 | `FIX-953e8bb5` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_screen.c:192` | other | : 之前这里返回 0，是为了绕开“cap 声明了但 pipe_context::render_condition 没人实现 → cso_context.c:965 解引用 NULL 函数指针 SIGSEGV”。但桌面 GL 的 ver_3_0 门控里点名要 NV_conditional_render（model version.c:260-289），关掉它会把 GL 从 4.0 直接砍到 2.1 —— 代价太大。 真正的修法是把钩子实现出来（mwv207_query.c 的  |
 | `FIX-452050dc` | umd/gallium | `src/mwv207-umd/drivers/mwv207/mwv207_screen.c:241` | memory | : PIPE_CAP_VIDEO_MEMORY 的单位是 MB, 不是字节。 原来返回 (1024 << 20) = 1 GiB 字节数, 于是 glxinfo -B 报 "Video memory: 1073741824MB" (约 1024 TiB), 所有按显存决定画质/ 纹理预算的应用与游戏都会被误导。 先前只修了单位、数值仍写死 1024; 本机实际显存为 2 GiB —— KMD 的 mwv207_vram_size() 已从寄存器 0x9b0190 & 0x7  |

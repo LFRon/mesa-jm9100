@@ -22,4 +22,7 @@
 
 int mwv207_bo_fault_reserve_notify(struct ttm_buffer_object *bo);
 
+/* FIX(jm9100-oss): 低 4GB(DMA)页余量探测，见 mwv207_ttm.c */
+bool mwv207_dma_pages_short(u64 bytes);
+
 #endif

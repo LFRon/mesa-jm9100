@@ -141,6 +141,21 @@ static int mwv207_gem_create(struct mwv207_device *jdev,
 			proactive_vram = true;
 		}
 	}
+
+	/* FIX(jm9100-oss): DMA 压力驱动的 proactive 分流。TT 用量阈值(gtt_spill_mb)
+	 * 只是间接指标；真正决定"会不会自旋"的是低 4GB 页还剩多少。这里直接以
+	 * 实时余量为判据：DMA 页已紧张且请求的是 GTT，就把 VRAM 放到 placement
+	 * 首位(TTM 按 VRAM->TT->SYSTEM 顺序落位)，让 BO 直接落全 VRAM(bit2)，
+	 * 完全不碰 DMA 页，也就没有 reclaim 自旋。
+	 * 只对不需要 CPU 访问(未置 bit0)的 BO 生效：这类 BO 落 BAR2 可见窗口之外
+	 * 是合法的(BO 本就只给 GPU 用)；CPU 访问型 BO 仍走 TT/SYSTEM，由
+	 * mwv207_ttm_tt_populate() 的闸门快速失败而不是自旋。 */
+	if (!proactive_vram && (preferred_domain & 0x4) && !(flags & (1 << 0)) &&
+	    mwv207_dma_pages_short(size)) {
+		preferred_domain |= 0x2;
+		flags |= (1 << 2);
+		proactive_vram = true;
+	}
 	/* FIX(jm9100-oss): PureLive 长跑时把 GTT(TT)/DMA32 页池填到 ~1.8GB
 	 * 物理上限(dma_mask=32、无 IOMMU、DMA32 zone 不存在,bare metal 只有
 	 * 低 2GB 可寻址 RAM), SYSTEM(0x1) 兜底同源无效, 提高

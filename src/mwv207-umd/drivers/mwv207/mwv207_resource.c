@@ -637,6 +637,25 @@ mwv207_transfer_map_fast(struct pipe_context *pctx, struct mwv207_resource *res,
    return true;
 }
 
+/* FIX(jm9100-oss): bo_map 失败(NULL)时统一释放 transfer 并返回 NULL。
+ * 2026-12-18 13:12 的 Xorg SIGSEGV 就是因为这里没判空: VRAM/DMA 分配失败后
+ * bo_map 返回 NULL, 代码继续做 (uint8_t *)NULL + offset, 随后 util_copy_box
+ * (u_surface.c:77) 解引用 -> 崩在 mwv207_dri.so 偏移 0x62c7e4。
+ * 干净地返回 NULL 时 Mesa 会走 GL_OUT_OF_MEMORY / glamor 软件 pixmap 降级。 */
+static void *
+mwv207_transfer_map_fail(struct mwv207_context *ctx, struct mwv207_transfer *trans)
+{
+   if (trans->staging_res)
+      pipe_resource_reference(&trans->staging_res, NULL);
+   if (trans->fast_buf) {
+      free(trans->fast_buf);
+      trans->fast_buf = NULL;
+   }
+   pipe_resource_reference(&trans->base.resource, NULL);
+   slab_free(&ctx->transfer_pool, trans);
+   return NULL;
+}
+
 static void *
 mwv207_transfer_map(struct pipe_context *pctx,
                     struct pipe_resource *pres,
@@ -692,6 +711,8 @@ mwv207_transfer_map(struct pipe_context *pctx,
       }
 
       ptr = ctx->ws->bo_map(ctx->ws, res->bo);
+      if (!ptr)
+         return mwv207_transfer_map_fail(ctx, trans);
 
       trans->base.stride = 0;
       trans->base.layer_stride = 0;
@@ -786,6 +807,8 @@ mwv207_transfer_map(struct pipe_context *pctx,
          trans->base.layer_stride = staging_res->level_infos[level].layer_size;
 
          ptr = ctx->ws->bo_map(ctx->ws, staging_res->bo);
+         if (!ptr)
+            return mwv207_transfer_map_fail(ctx, trans);
          ptr = ((uint8_t *)ptr) + staging_res->offset +
                staging_res->level_infos[level].offset +
                util_format_get_stride(staging_res->base.format, box->x) +
@@ -801,6 +824,8 @@ mwv207_transfer_map(struct pipe_context *pctx,
          trans->base.layer_stride = res->level_infos[level].layer_size;
 
          ptr = ctx->ws->bo_map(ctx->ws, res->bo);
+         if (!ptr)
+            return mwv207_transfer_map_fail(ctx, trans);
          ptr = ((uint8_t *)ptr) + res->offset +
                res->level_infos[level].offset +
                util_format_get_stride(pres->format, box->x) +
@@ -885,6 +910,8 @@ mwv207_transfer_map(struct pipe_context *pctx,
          }
 
          ptr = ctx->ws->bo_map(ctx->ws, dma->bo);
+         if (!ptr)
+            return mwv207_transfer_map_fail(ctx, trans);
          ptr = ((uint8_t *)ptr) + dma->offset +
                dma->level_infos[level].offset +
                util_format_get_stride(dma->base.format, box->x) +

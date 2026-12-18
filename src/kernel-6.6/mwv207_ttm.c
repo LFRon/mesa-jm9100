@@ -19,6 +19,7 @@
 #include <drm/drm_print.h>
 #include <drm/drm_file.h>
 #include <drm/drm_debugfs.h>
+#include <linux/vmstat.h>
 #include <drm/ttm/ttm_bo.h>
 #include <drm/ttm/ttm_tt.h>
 #include <drm/ttm/ttm_range_manager.h>
@@ -153,6 +154,46 @@ static struct ttm_tt *mwv207_ttm_tt_create(struct ttm_buffer_object *bo,
 	return &gtt->ttm;
 }
 
+/* FIX(jm9100-oss): 低 4GB(DMA)页余量探测。
+ * 本机 GPU 只有 32 位 PTE、无 IOMMU，GTT/TT 的页只能取自 ZONE_DMA
+ * (DMA32 zone managed=0)。该池见底时 TTM 的 dma_alloc_attrs() 会在
+ * __dma_direct_alloc_pages -> shrink_many 里做 direct reclaim 自旋数十秒，
+ * 表现为 Xorg / io.flutter.rast 卡在 ioctl 不返回、整屏冻结
+ * (2026-12-18 打开游戏后卡屏、13:08~13:13 多次 page allocation failure
+ * + [TTM] Buffer eviction failed)。这里给出一个实时判据，供
+ * mwv207_ttm_tt_populate() 提前快速失败、以及 mwv207_gem_create() 提前分流。
+ * 必须用 zone_page_state_snapshot(): 普通 zone_page_state() 读的是惰性
+ * 同步的全局缓存值，会滞后数千页 —— 上一轮的闸门就是因此从不触发。 */
+/* FIX(jm9100-oss): 现场开关。默认 1=启用自旋闸门; 0 可整体回退到旧行为,
+ * 便于 A/B 定位"打开游戏后卡屏"是否与闸门相关:
+ *   sudo sh -c 'echo 0 > /sys/module/mwv207/parameters/dma_gate' */
+static bool dma_gate = true;
+module_param(dma_gate, bool, 0644);
+MODULE_PARM_DESC(dma_gate,
+	"Fail TT/SYSTEM populate fast when low-4GB (DMA) pages are short (1=on)");
+
+bool mwv207_dma_pages_short(u64 bytes)
+{
+	struct pglist_data *pgdat = NODE_DATA(numa_node_id());
+	struct zone *zdma = &pgdat->node_zones[ZONE_DMA];
+	unsigned long free_pages, margin;
+	u64 need;
+
+	free_pages = zone_page_state_snapshot(zdma, NR_FREE_PAGES);
+	margin = low_wmark_pages(zdma);
+#ifdef CONFIG_ZONE_DMA32
+	{
+		struct zone *zdma32 = &pgdat->node_zones[ZONE_DMA32];
+
+		free_pages += zone_page_state_snapshot(zdma32, NR_FREE_PAGES);
+		margin += low_wmark_pages(zdma32);
+	}
+#endif
+	need = DIV_ROUND_UP_ULL(bytes, PAGE_SIZE);
+
+	return (u64)free_pages < need + (u64)margin;
+}
+
 static int mwv207_ttm_tt_populate(struct ttm_device *bdev,
 			struct ttm_tt *ttm,
 			struct ttm_operation_ctx *ctx)
@@ -166,6 +207,18 @@ static int mwv207_ttm_tt_populate(struct ttm_device *bdev,
 	 * 由 mwv207_gem_create() 的 VRAM spill 兜底。ttm_pool_alloc() 会读取
 	 * ctx->gfp_retry_mayfail 并给 GFP 或上 __GFP_RETRY_MAYFAIL。 */
 	ctx->gfp_retry_mayfail = true;
+
+	/* FIX(jm9100-oss): 防 direct-reclaim 自旋闸门。DMA 页余量不足时直接
+	 * 返回 -ENOMEM，绝不进入分配器的 reclaim 路径（那会自旋数十秒并让
+	 * Xorg 卡死整屏）。注意 VRAM manager 的 use_tt=false，落 VRAM 的 BO
+	 * 根本不会走 populate（见 ttm_bo_handle_move_mem），所以这个闸门不会
+	 * 拦住 VRAM 兜底；只有真正需要低 4GB 页的 TT/SYSTEM 落位才会到这里。
+	 * gem_create 已在此之前把非 CPU 访问型 BO 提前分流到 VRAM，因此本闸门
+	 * 实际拦到的是"确实无处可放"的请求 —— 让它快速失败，由 Mesa 报
+	 * GL_OUT_OF_MEMORY 降级，而不是卡死。 */
+	if (dma_gate &&
+	    mwv207_dma_pages_short((u64)ttm->num_pages << PAGE_SHIFT))
+		return -ENOMEM;
 
 	return ttm_pool_alloc(&jdev->bdev.pool, ttm, ctx);
 }

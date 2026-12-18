@@ -255,6 +255,9 @@ mwv207_split_128bit(struct pipe_context *pctx,
    uint32_t *src = ctx->ws->bo_map(ctx->ws, res->bo);
    uint32_t *dst_rg = ctx->ws->bo_map(ctx->ws, fake_rg->bo);
    uint32_t *dst_ba = ctx->ws->bo_map(ctx->ws, fake_ba->bo);
+   /* FIX(jm9100-oss): 分配失败时 bo_map 可能返回 NULL, 直接解引用会崩。 */
+   if (!src || !dst_rg || !dst_ba)
+      return;
 
    uint32_t *row_buf = NULL;
    size_t row_buf_cap = 0;
@@ -352,6 +355,9 @@ mwv207_merge_128bit(struct pipe_context *pctx,
    uint32_t *src = ctx->ws->bo_map(ctx->ws, res->bo);
    uint32_t *dst_rg = ctx->ws->bo_map(ctx->ws, fake_rg->bo);
    uint32_t *dst_ba = ctx->ws->bo_map(ctx->ws, fake_ba->bo);
+   /* FIX(jm9100-oss): 分配失败时 bo_map 可能返回 NULL, 直接解引用会崩。 */
+   if (!src || !dst_rg || !dst_ba)
+      return;
 
    const int32_t tile_map[8] = {0, 0, 2, 2, 2, 2, -4, -4};
    uint32_t tile_offset;
